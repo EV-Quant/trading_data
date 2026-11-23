@@ -20,10 +20,11 @@
         port_range_base = 59990;
 
         rs = v_flakes.rs { inherit pkgs rust; };
+        oldestSupportedVersion = "nightly-2026-06-29"; # the dev shell's compiler: the UI snapshots are blessed with it
         github = v_flakes.github {
           inherit pkgs pname rs;
           enable = true;
-          lastSupportedVersion = "nightly-2026-06-29"; # the dev shell's compiler: the UI snapshots are blessed with it
+          inherit oldestSupportedVersion;
           jobs.default = true;
           # The film is generated and committed, so nothing else notices when the generator moves
           # under it. Daily rather than per-run: it builds the whole workspace to redraw one SVG.
@@ -41,7 +42,7 @@
         readme = v_flakes.readme-fw {
           inherit pkgs pname;
           defaults = true;
-          lastSupportedVersion = "nightly-1.92";
+          inherit oldestSupportedVersion;
           rootDir = ./.;
           badges = [ "msrv" "crates_io" "docs_rs" "loc" "ci" ];
         };
