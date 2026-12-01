@@ -1590,7 +1590,7 @@ dependencies = [
  "thiserror 2.0.19",
  "tokio",
  "tracing",
- "trading_data_core 0.6.1",
+ "trading_data_core",
  "uuid",
  "v_utils",
  "zip",
@@ -1607,7 +1607,7 @@ dependencies = [
  "serde",
  "tokio",
  "tower-http 0.7.0",
- "trading_data_dag 0.6.1",
+ "trading_data_dag",
 ]
 
 [[package]]
@@ -4529,15 +4529,15 @@ checksum = "199905e6153d6405f9728fe44daace35f8f837bbf830bb6e85fbd5828709a886"
 
 [[package]]
 name = "snapshot_fonts"
-version = "1.4.0"
+version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d7a3dcd5cbf6d8165ba6c79c43466d9352f96e8a404e2d91a03a1b1e5ab92a5"
+checksum = "a95ef4648a23fc4291870b706c9244d5ba01466b254bbd56bb7b792adcb5c61f"
 dependencies = [
  "bon",
  "clap",
  "color-eyre",
  "derive-new",
- "trading_data_core 0.5.2",
+ "trading_data_core",
  "v_utils",
 ]
 
@@ -5192,29 +5192,11 @@ dependencies = [
  "serde_json",
  "syn 3.0.3",
  "tempfile",
- "trading_data_core 0.6.1",
- "trading_data_dag 0.6.1",
+ "trading_data_core",
+ "trading_data_dag",
  "trading_data_derivatives",
- "trading_data_expr 0.6.1",
+ "trading_data_expr",
  "trading_data_persistence",
- "v_utils",
-]
-
-[[package]]
-name = "trading_data_core"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b4dd63d4864456d94624a12a92031f9754e76ac44890df1e9daedd9a2e33c060"
-dependencies = [
- "arrayvec",
- "derive-new",
- "derive_more",
- "eyre",
- "jiff",
- "serde",
- "strum",
- "thiserror 2.0.19",
- "trading_data_dag 0.5.2",
  "v_utils",
 ]
 
@@ -5233,18 +5215,7 @@ dependencies = [
  "snapshot_fonts",
  "strum",
  "thiserror 2.0.19",
- "trading_data_dag 0.6.1",
- "v_utils",
-]
-
-[[package]]
-name = "trading_data_dag"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a58926c85852ac806a03bd44c934b62e0ff5d8ffaed6608addc77053df237f2"
-dependencies = [
- "trading_data_expr 0.5.2",
- "trading_data_macros 0.5.2",
+ "trading_data_dag",
  "v_utils",
 ]
 
@@ -5254,8 +5225,8 @@ version = "0.6.1"
 dependencies = [
  "iai-callgrind",
  "insta",
- "trading_data_expr 0.6.1",
- "trading_data_macros 0.6.1",
+ "trading_data_expr",
+ "trading_data_macros",
  "v_utils",
 ]
 
@@ -5275,18 +5246,9 @@ dependencies = [
 name = "trading_data_derivatives"
 version = "0.6.1"
 dependencies = [
- "trading_data_core 0.6.1",
- "trading_data_dag 0.6.1",
+ "trading_data_core",
+ "trading_data_dag",
  "v_utils",
-]
-
-[[package]]
-name = "trading_data_expr"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a00233df239d6d760cd2a4a4e8fead3d946f924ebd872a6c8679b90bdbabee13"
-dependencies = [
- "libm",
 ]
 
 [[package]]
@@ -5313,18 +5275,6 @@ dependencies = [
 
 [[package]]
 name = "trading_data_macros"
-version = "0.5.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b8ffa83fd42a1c87d604eb8c04267434ab2c449dec67d50b808723b598cbba19"
-dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "syn 3.0.3",
-]
-
-[[package]]
-name = "trading_data_macros"
 version = "0.6.1"
 dependencies = [
  "insta",
@@ -5332,8 +5282,8 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.3",
- "trading_data_dag 0.6.1",
- "trading_data_expr 0.6.1",
+ "trading_data_dag",
+ "trading_data_expr",
  "ui_test",
 ]
 
@@ -5349,9 +5299,9 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.19",
  "tracing",
- "trading_data_core 0.6.1",
- "trading_data_dag 0.6.1",
- "trading_data_macros 0.6.1",
+ "trading_data_core",
+ "trading_data_dag",
+ "trading_data_macros",
  "v_utils",
 ]
 
