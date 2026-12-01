@@ -1,0 +1,26 @@
+[package]
+name = "trading_data_deribit_example"
+description = "Deribit through Live and back out of Replay: BTC perpetual trades and a near-the-money option chain, recorded, then replayed through the same graph"
+publish = false
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+readme.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[package.metadata.release]
+tag = false # `publish = false`, so a version tag for it is noise
+
+[dependencies]
+clap.workspace = true
+exchange_interactions = { workspace = true, features = ["deribit"] }
+rustls.workspace = true
+tokio.workspace = true
+trading_data.workspace = true
+v_utils.workspace = true
+
+[lints]
+workspace = true
