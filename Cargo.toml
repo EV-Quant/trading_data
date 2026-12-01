@@ -108,7 +108,7 @@ quote = "1"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "^1", features = ["derive"] }
 serde_json = "^1"
-snapshot_fonts = { version = "^1.4" }
+snapshot_fonts = { version = "^1.5" }
 strum = "0.28"
 syn = { version = "^3", features = ["full", "extra-traits"] }
 tempfile = "3"
