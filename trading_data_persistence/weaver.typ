@@ -71,12 +71,12 @@ LIVE ── the recording direction                          REPLAY ── the r
                     └──────────────────┬────────────────────────────────────┘
                                        ▼
                         ┌──────────────────────────────────┐
-                        │ Weaver — five Lane<C>, one key   │   §1.4 the lane
+                        │ Weaver — six Lane<C>, one key    │   §1.4 the lane
                         │ space, one merge                 │   §1.5 the step
                         └──────────────────────────────────┘
                                        │  next() ⇒ ONE lane's run
                                        ▼
-                        Lanes<'t> { arrival, ts_venue, trades, deltas, anchor, oi, mc }
+                        Lanes<'t> { arrival, ts_venue, trades, deltas, anchor, oi, mc, option_tickers }
                                        │  impl From<Lanes<'t>> for Batches<'t>  — the app's WHOLE
                                        ▼  routing layer. No discriminant: batch-ness iterates.
                         Graph::tick(lanes.ts_venue.as_nanos(), batches)
@@ -163,7 +163,7 @@ is evidence of anything: `Live` and `Replay` differ only in how a `Lane` gets fi
 === 1.5 The step — one winner, two bounds, one run
 
 ```
-  1.  heads    = [trades, deltas, anchors, oi, mc].map(head)      lane order is the tie-break
+  1.  heads    = [trades, deltas, anchors, oi, mc, option_tickers].map(head)   lane order is the tie-break
   2.  winner   = argmin over Some(head)                            `min_by_key` ⇒ FIRST minimum
                  ⇒ on an exact tie the lower lane index wins, deterministically. Load-bearing:
                    one book message emits a frame AND a checkpoint at the SAME stamp, and deltas(1)
@@ -277,7 +277,7 @@ is evidence of anything: `Live` and `Replay` differ only in how a `Lane` gets fi
   edge(<run>, <lanes>, "->"),
 ))
 
-=== 1.6 The five lanes
+=== 1.6 The six lanes
 
 #table(
   columns: (auto, auto, auto, auto, auto, 1fr),
@@ -298,6 +298,13 @@ is evidence of anything: `Live` and `Replay` differ only in how a `Lane` gets fi
   [`Oi`], [`Oi`], [`Venue`], [`&[Oi]`], [recorded or sampled], [plain slice; genuinely `f64`.],
 
   [`Mc`], [`Mc`], [`Local`], [`&[Mc]`], [its own reading], [no venue event time exists, so this lane's axis is our clock. `mc_axis` is the one named crossing.],
+
+  [`OptionTickers`],
+  [`OptionTicker`],
+  [`Venue`],
+  [`&[OptionTicker]`],
+  [recorded],
+  [an underlying's whole chain on one lane, keyed by exchange + pair; the contract is a column. Live-only, so `ts_local_recv` is not optional. Rows carry their precision like `BookDelta`; the tee takes the lane's off the first row.],
 )
 
 ```

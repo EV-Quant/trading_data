@@ -391,6 +391,10 @@ fn the_facade_exports_exactly_this() {
 	trading_data_persistence::McRoot
 	trading_data_persistence::Oi
 	trading_data_persistence::OiRoot
+	trading_data_persistence::OptionContract
+	trading_data_persistence::OptionKind
+	trading_data_persistence::OptionTicker
+	trading_data_persistence::OptionTickers
 	trading_data_persistence::Past
 	trading_data_persistence::Precision
 	trading_data_persistence::PrecisionPriceQty

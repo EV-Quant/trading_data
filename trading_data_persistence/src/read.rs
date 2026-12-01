@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use arrow::datatypes::{Schema, SchemaRef};
 use parquet::arrow::arrow_reader::ParquetRecordBatchReader;
-use trading_data_core::{Aggregate, Asset, Book, BookDelta, BookShape, Exact, ExchangeName, Local, PrecisionPriceQty, Span, Symbol, Ts, Venue};
+use trading_data_core::{Aggregate, Asset, Book, BookDelta, BookShape, Exact, ExchangeName, Local, OptionTicker, Pair, PrecisionPriceQty, Span, Symbol, Ts, Venue};
 use trading_data_dag::{DepSet, Horizon, Wired};
 
 use crate::{
@@ -114,6 +114,10 @@ pub(crate) fn read_book(catalog: &Catalog, exchange: ExchangeName, symbol: Symbo
 
 pub(crate) fn read_book_deltas(catalog: &Catalog, exchange: ExchangeName, symbol: Symbol, start: Ts<Venue>, end: Ts<Venue>) -> Result<LaneReader<BookDelta>, CatalogError> {
 	lane_reader(catalog, LaneKey::BookDeltas { exchange, symbol }, start, end)
+}
+
+pub(crate) fn read_option_tickers(catalog: &Catalog, exchange: ExchangeName, pair: Pair, start: Ts<Venue>, end: Ts<Venue>) -> Result<LaneReader<OptionTicker>, CatalogError> {
+	lane_reader(catalog, LaneKey::OptionTickers { exchange, pair }, start, end)
 }
 
 pub(crate) fn read_book_snapshots(catalog: &Catalog, exchange: ExchangeName, symbol: Symbol, start: Ts<Venue>, end: Ts<Venue>) -> Result<LaneReader<BookSnapshot>, CatalogError> {

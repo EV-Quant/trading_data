@@ -4,7 +4,7 @@ use arrow::{
 	array::{Array, ArrayRef, Float64Array, Int32Array, Int64Array, ListArray, RecordBatch, UInt8Array, UInt32Array, UInt64Array},
 	datatypes::{DataType, Field, Schema, SchemaRef},
 };
-use trading_data_core::{BookDelta, FrameKind, Local, Precision, PrecisionPriceQty, Side, TradeCols, Ts, Venue};
+use trading_data_core::{BookDelta, FrameKind, Local, OptionContract, OptionKind, OptionTicker, Precision, PrecisionPriceQty, Side, TradeCols, Ts, Venue};
 use trading_data_dag::{Bump, Cell, Flat, Glance, Item, Stamped, always_present, slice_nudge};
 use trading_data_macros::Lane;
 
@@ -103,6 +103,19 @@ pub struct BookSnapshotBuilders {
 	ask_qtys: arrow::array::ListBuilder<arrow::array::UInt32Builder>,
 }
 
+pub struct OptionTickerBuilders {
+	ts_venue_exec: arrow::array::Int64Builder,
+	ts_local_recv: arrow::array::Int64Builder,
+	expiry: arrow::array::Int64Builder,
+	strike: arrow::array::UInt32Builder,
+	kind: arrow::array::UInt8Builder,
+	bid_price_raw: arrow::array::Int32Builder,
+	bid_qty_raw: arrow::array::UInt32Builder,
+	ask_price_raw: arrow::array::Int32Builder,
+	ask_qty_raw: arrow::array::UInt32Builder,
+	underlying: arrow::array::Float64Builder,
+}
+
 pub struct OiRoot;
 
 pub struct McRoot;
@@ -152,6 +165,19 @@ impl Row for BookSnapshot {
 	const POLICY: RotationPolicy = RotationPolicy {
 		max_bytes: Some(64 * 1024 * 1024),
 		max_age: Some(std::time::Duration::from_secs(6 * 3600)),
+		zstd_level: 3,
+	};
+
+	fn ts_axis(&self) -> Ts<Venue> {
+		self.ts_venue_exec
+	}
+}
+impl Row for OptionTicker {
+	type Axis = Venue;
+
+	const POLICY: RotationPolicy = RotationPolicy {
+		max_bytes: Some(256 * 1024 * 1024),
+		max_age: Some(std::time::Duration::from_secs(3600)),
 		zstd_level: 3,
 	};
 
@@ -230,6 +256,21 @@ fn kind_u8(k: FrameKind) -> u8 {
 	match k {
 		FrameKind::Update => 0,
 		FrameKind::Correction => 1,
+	}
+}
+
+fn option_kind_u8(k: OptionKind) -> u8 {
+	match k {
+		OptionKind::Call => 0,
+		OptionKind::Put => 1,
+	}
+}
+
+fn option_kind_from(v: u8) -> OptionKind {
+	match v {
+		0 => OptionKind::Call,
+		1 => OptionKind::Put,
+		x => panic!("invalid option-kind byte {x} in stored lane"),
 	}
 }
 
@@ -403,6 +444,111 @@ impl Sealed for BookDelta {
 
 	fn approx_bytes(&self) -> usize {
 		40
+	}
+}
+
+impl Sealed for OptionTicker {
+	type Builders = OptionTickerBuilders;
+	type Meta = PrecisionPriceQty;
+
+	const PER_ROW_MIN: usize = 56;
+
+	fn builders(rows: usize) -> OptionTickerBuilders {
+		OptionTickerBuilders {
+			ts_venue_exec: arrow::array::Int64Builder::with_capacity(rows),
+			ts_local_recv: arrow::array::Int64Builder::with_capacity(rows),
+			expiry: arrow::array::Int64Builder::with_capacity(rows),
+			strike: arrow::array::UInt32Builder::with_capacity(rows),
+			kind: arrow::array::UInt8Builder::with_capacity(rows),
+			bid_price_raw: arrow::array::Int32Builder::with_capacity(rows),
+			bid_qty_raw: arrow::array::UInt32Builder::with_capacity(rows),
+			ask_price_raw: arrow::array::Int32Builder::with_capacity(rows),
+			ask_qty_raw: arrow::array::UInt32Builder::with_capacity(rows),
+			underlying: arrow::array::Float64Builder::with_capacity(rows),
+		}
+	}
+
+	fn schema(meta: PrecisionPriceQty) -> SchemaRef {
+		let mut fields = book_ts_fields().to_vec();
+		fields.extend([
+			Field::new("expiry", DataType::Int64, false),
+			Field::new("strike", DataType::UInt32, false),
+			Field::new("kind", DataType::UInt8, false),
+			Field::new("bid_price_raw", DataType::Int32, true),
+			Field::new("bid_qty_raw", DataType::UInt32, true),
+			Field::new("ask_price_raw", DataType::Int32, true),
+			Field::new("ask_qty_raw", DataType::UInt32, true),
+			Field::new("underlying", DataType::Float64, false),
+		]);
+		schema_with(fields, &prec_pairs(meta))
+	}
+
+	fn append(&self, b: &mut OptionTickerBuilders, meta: PrecisionPriceQty) {
+		assert_eq!(self.prec, meta, "a ticker's precision differs from the lane's");
+		b.ts_venue_exec.append_value(self.ts_venue_exec.as_nanos());
+		b.ts_local_recv.append_value(self.ts_local_recv.as_nanos());
+		b.expiry.append_value(self.contract.expiry.as_nanos());
+		b.strike.append_value(self.contract.strike);
+		b.kind.append_value(option_kind_u8(self.contract.kind));
+		b.bid_price_raw.append_option(self.bid.map(|(p, _)| p));
+		b.bid_qty_raw.append_option(self.bid.map(|(_, q)| q));
+		b.ask_price_raw.append_option(self.ask.map(|(p, _)| p));
+		b.ask_qty_raw.append_option(self.ask.map(|(_, q)| q));
+		b.underlying.append_value(self.underlying);
+	}
+
+	fn finish(b: &mut OptionTickerBuilders) -> Vec<ArrayRef> {
+		vec![
+			Arc::new(b.ts_venue_exec.finish()),
+			Arc::new(b.ts_local_recv.finish()),
+			Arc::new(b.expiry.finish()),
+			Arc::new(b.strike.finish()),
+			Arc::new(b.kind.finish()),
+			Arc::new(b.bid_price_raw.finish()),
+			Arc::new(b.bid_qty_raw.finish()),
+			Arc::new(b.ask_price_raw.finish()),
+			Arc::new(b.ask_qty_raw.finish()),
+			Arc::new(b.underlying.finish()),
+		]
+	}
+
+	fn decode(batch: &RecordBatch, file_schema: &Schema) -> Vec<Self> {
+		let prec = prec_from_schema(file_schema);
+		let exec = col::<Int64Array>(batch, "ts_venue_exec");
+		let recv = col::<Int64Array>(batch, "ts_local_recv");
+		let expiry = col::<Int64Array>(batch, "expiry");
+		let strike = col::<UInt32Array>(batch, "strike");
+		let kind = col::<UInt8Array>(batch, "kind");
+		let (bid_price, bid_qty) = (col::<Int32Array>(batch, "bid_price_raw"), col::<UInt32Array>(batch, "bid_qty_raw"));
+		let (ask_price, ask_qty) = (col::<Int32Array>(batch, "ask_price_raw"), col::<UInt32Array>(batch, "ask_qty_raw"));
+		let underlying = col::<Float64Array>(batch, "underlying");
+		let side = |price: &Int32Array, qty: &UInt32Array, i: usize| {
+			assert_eq!(price.is_null(i), qty.is_null(i), "a stored side has a price without a qty, or the reverse");
+			(!price.is_null(i)).then(|| (price.value(i), qty.value(i)))
+		};
+		(0..batch.num_rows())
+			.map(|i| OptionTicker {
+				prec,
+				ts_venue_exec: Ts::from_nanos(exec.value(i)),
+				ts_local_recv: Ts::from_nanos(recv.value(i)),
+				contract: OptionContract {
+					expiry: Ts::from_nanos(expiry.value(i)),
+					strike: strike.value(i),
+					kind: option_kind_from(kind.value(i)),
+				},
+				bid: side(bid_price, bid_qty, i),
+				ask: side(ask_price, ask_qty, i),
+				underlying: underlying.value(i),
+			})
+			.collect()
+	}
+
+	fn file_sig(schema: &Schema) -> Option<FileSig> {
+		prec_sig(schema)
+	}
+
+	fn approx_bytes(&self) -> usize {
+		56
 	}
 }
 

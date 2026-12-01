@@ -15,7 +15,7 @@ use parquet::{
 	file::properties::WriterProperties,
 };
 use thiserror::Error;
-use trading_data_core::{Asset, ExchangeName, Symbol};
+use trading_data_core::{Asset, ExchangeName, Instrument, Pair, Symbol};
 
 use crate::row::UnixNanos;
 
@@ -51,6 +51,7 @@ impl Catalog {
 			LaneKey::BookSnapshots { exchange, symbol } => data.join("book").join(sym(exchange, symbol)).join("snapshots"),
 			LaneKey::BookDeltas { exchange, symbol } => data.join("book").join(sym(exchange, symbol)).join("deltas"),
 			LaneKey::Oi { exchange, symbol } => data.join("oi").join(sym(exchange, symbol)),
+			LaneKey::OptionTickers { exchange, pair } => data.join("option_tickers").join(sym(exchange, &Symbol::new(*pair, Instrument::Options))),
 			LaneKey::Mc { asset } => data.join("mc").join(asset.to_string()),
 		}
 	}
@@ -140,6 +141,8 @@ pub(crate) enum LaneKey {
 	BookSnapshots { exchange: ExchangeName, symbol: Symbol },
 	BookDeltas { exchange: ExchangeName, symbol: Symbol },
 	Oi { exchange: ExchangeName, symbol: Symbol },
+	/// A whole chain: the lane is the underlying's, every contract on it.
+	OptionTickers { exchange: ExchangeName, pair: Pair },
 	Mc { asset: Asset },
 }
 

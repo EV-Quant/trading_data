@@ -4,7 +4,7 @@ use std::{
 };
 
 use arrow::{array::RecordBatch, datatypes::SchemaRef};
-use trading_data_core::{Asset, BookDelta, ExchangeName, PrecisionPriceQty, Span, Symbol, TradeCols, Ts};
+use trading_data_core::{Asset, BookDelta, ExchangeName, OptionTicker, Pair, PrecisionPriceQty, Span, Symbol, TradeCols, Ts};
 
 use crate::{
 	catalog::{Catalog, CatalogError, LaneKey, Pending},
@@ -69,6 +69,12 @@ impl Feather<BookDelta> {
 		for &l in levels {
 			self.push(l);
 		}
+	}
+}
+
+impl Feather<OptionTicker> {
+	pub(crate) fn new(exchange: ExchangeName, pair: Pair, prec: PrecisionPriceQty, policy: RotationPolicy) -> Self {
+		Self::init(LaneKey::OptionTickers { exchange, pair }, prec, policy)
 	}
 }
 

@@ -6,7 +6,7 @@ flowchart TD
     D --> G["Signal"]
 ```
 
-**Source** is persisted strictly and structurally — the observed streams (LOB, Trades, OI, Liqs, MC,
+**Source** is persisted strictly and structurally — the observed streams (LOB, Trades, OI, option top-of-book, Liqs, MC,
 LSR, News): a property of the situation. **Derived** values ("Indies") are computed on top
 per-episode and never touch the source store; they can always be recalculated, so recomputing them
 can't muddy persistence.
@@ -72,7 +72,7 @@ they work.
 | document | covers |
 |---|---|
 | [`trading_data_dag/model.typ`](../trading_data_dag/model.typ) | declaration → derivation → sweep → observation; the dep spellings and what each retains; the step family; horizons and rates; the out plane; every enforcement point |
-| [`trading_data_persistence/weaver.typ`](../trading_data_persistence/weaver.typ) | the arrival key and the read clock; the lane; the merge step; the five lanes and their shapes; the two feeds; what the storage round-trip proves, and why it is not evidence that a backtest reproduces a live run |
+| [`trading_data_persistence/weaver.typ`](../trading_data_persistence/weaver.typ) | the arrival key and the read clock; the lane; the merge step; the lanes and their shapes; the two feeds; what the storage round-trip proves, and why it is not evidence that a backtest reproduces a live run |
 
 The same pattern is meant to repeat downward: a document reasons in the primitives of its own
 level and links out for the tier below.

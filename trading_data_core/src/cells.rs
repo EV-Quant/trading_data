@@ -6,7 +6,7 @@
 use trading_data_dag::{Blind, Buffering, Cell, DepOuts, Nudge, Over, node, slice_nudge};
 use v_utils::TF_15MIN;
 
-use crate::{Book, BookChunk, BookDelta, BookShape, TradeBuf, TradeCols};
+use crate::{Book, BookChunk, BookDelta, BookShape, OptionTicker, TradeBuf, TradeCols};
 
 pub struct Trades;
 impl Cell for Trades {
@@ -53,6 +53,14 @@ impl Cell for BookDeltas {
 }
 
 slice_nudge!(BookDeltas, BookDelta, BookChunk);
+
+/// One underlying's option chain, every contract on one lane.
+pub struct OptionTickers;
+impl Cell for OptionTickers {
+	type Out<'t> = &'t [OptionTicker];
+}
+
+slice_nudge!(OptionTickers, OptionTicker);
 
 /// `Option<&Book>` is `Latent`, so the book **can be gated** — and a closed gate returns `None`
 /// without pulling deps, so no checkpoint and no frame is even read.
