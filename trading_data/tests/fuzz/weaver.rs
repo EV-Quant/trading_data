@@ -34,6 +34,105 @@ const LANES: [&str; 5] = ["trades", "deltas", "anchors", "oi", "mc"];
 /// its anchors, which is the feed's business and not the book's.
 type Levels = (Vec<(i32, u32)>, Vec<(i32, u32)>);
 
+/// Everything the weave carried, in emission order and stripped of how it grouped — the projection
+/// both feeds must agree on, and the one the anchors deliberately stay out of (a run of checkpoints
+/// inside one cell is delivered as its last, so anchors are not an exactly-once lane; the folded
+/// book is what stands for them).
+type Trades = Vec<(u64, i32, u32)>;
+
+type Deltas = Vec<(u64, i32, u32, bool)>;
+pub fn run(f: &mut Frng, verbose: bool) -> Result<(), String> {
+	let Session { msgs, stamps, cell, .. } = stream::session(f);
+	if msgs.is_empty() {
+		return Ok(());
+	}
+	let want = Pushed::of(&msgs);
+	let n = msgs.len();
+	let dir = tempdir().expect("temp dir");
+	let (steps, _) = live(msgs, &stamps, Catalog::new(dir.path()), false);
+	if verbose {
+		eprintln!("session: {n} msgs, cell={cell}ns");
+		report("live", &steps);
+	}
+	weave_oracles("live", &steps)?;
+
+	// 5. under `Live`, nothing is held back: what the sinks pushed is what a drained feed emitted.
+	let (t, d, oi, mc) = flat(&steps);
+	check!(t.len() == want.trades, "live held back trades: {} of {} emitted", t.len(), want.trades);
+	check!(oi == want.oi, "live held back oi: {oi} of {} emitted", want.oi);
+	check!(mc == want.mc, "live held back mc: {mc} of {} emitted", want.mc);
+
+	// 6. every element exactly once, in key order. The trade lane numbers its own elements from 1 on
+	//    ingest, so the flattened stream must *be* that sequence.
+	let seqs: Vec<u64> = t.iter().map(|&(s, ..)| s).collect();
+	check!(seqs == (1..=want.trades as u64).collect::<Vec<_>>(), "the trade lane is not its own sequence: {seqs:?}");
+	let dseqs: Vec<u64> = d.iter().map(|&(s, ..)| s).collect();
+	check!(
+		dseqs == (1..=dseqs.len() as u64).collect::<Vec<_>>(),
+		"the delta lane dropped, repeated or reordered an element: {dseqs:?}"
+	);
+	Ok(())
+}
+
+pub fn run_round_trip(f: &mut Frng, verbose: bool) -> Result<(), String> {
+	let Session { msgs, stamps, read, cell } = stream::session(f);
+	if msgs.is_empty() {
+		return Ok(());
+	}
+	let n = msgs.len();
+	let dir = tempdir().expect("temp dir");
+	let catalog = Catalog::new(dir.path());
+	let (live_steps, live_book) = live(msgs, &stamps, catalog.clone(), true);
+	let lanes = recorded(&live_steps);
+	if lanes.is_empty() {
+		return Ok(()); // nothing was written, so there is nothing to read back
+	}
+
+	// Real receptions are recorded, so a replay short-circuits latency simulation and the weave key
+	// it reconstructs is the one live issued — equality is exact rather than distributional.
+	let latency = LatencyConfig {
+		p68: std::time::Duration::from_millis(10),
+		p95: std::time::Duration::from_millis(30),
+		p997: std::time::Duration::from_millis(90),
+		seed: 1,
+	};
+	// Two replays of one recording: the generated clock, and `EVENT`, which is the finest a replay can
+	// be read at and the only grouping under which a tie is a tie. Same events out of both, whatever
+	// the read clock did to how they arrived — which is the persistence layer's half of
+	// `rates.folds.exactly-once`, one tier below the graph's.
+	let at = |read| {
+		let mut r = Replay::new(&catalog, ExchangeName::Bybit, symbol(), Ts::from_nanos(0), Ts::from_nanos(i64::MAX), &lanes, latency, read);
+		collect(&mut r)
+	};
+	let (replay_steps, replay_book) = at(read);
+	let (event_steps, event_book) = at(ReadClock::EVENT);
+	if verbose {
+		eprintln!("session: {n} msgs, cell={cell}ns, lanes={lanes:?}");
+		report("live", &live_steps);
+		report("replay", &replay_steps);
+		report("event", &event_steps);
+	}
+
+	// the weave promises hold of a replay exactly as they hold of live — same weaver, other source.
+	weave_oracles("replay", &replay_steps)?;
+	weave_oracles("event", &event_steps)?;
+	tie_oracle(&event_steps)?;
+
+	let (lt, ld, loi, lmc) = flat(&live_steps);
+	for (who, steps, book) in [("replay", &replay_steps, &replay_book), ("event", &event_steps, &event_book)] {
+		let (rt, rd, roi, rmc) = flat(steps);
+		check!(lt == rt, "{who} lost, reordered or invented trades:\n  live   {lt:?}\n  {who} {rt:?}");
+		check!(ld == rd, "{who} lost, reordered or invented deltas:\n  live   {ld:?}\n  {who} {rd:?}");
+		check!(loi == roi, "{who} read back {roi} oi rows, live emitted {loi}");
+		check!(lmc == rmc, "{who} read back {rmc} mc rows, live emitted {lmc}");
+		check!(
+			live_book == *book,
+			"the recorded delta lane folds to a different book under {who}:\n  live  {live_book:?}\n  {who} {book:?}"
+		);
+	}
+	Ok(())
+}
+
 /// One emission, projected to everything an oracle below reads. Owned, because a `Lanes` borrows the
 /// feed it came from and the checks are over the whole run.
 struct StepView {
@@ -156,13 +255,6 @@ fn tie_oracle(steps: &[StepView]) -> Result<(), String> {
 	Ok(())
 }
 
-/// Everything the weave carried, in emission order and stripped of how it grouped — the projection
-/// both feeds must agree on, and the one the anchors deliberately stay out of (a run of checkpoints
-/// inside one cell is delivered as its last, so anchors are not an exactly-once lane; the folded
-/// book is what stands for them).
-type Trades = Vec<(u64, i32, u32)>;
-type Deltas = Vec<(u64, i32, u32, bool)>;
-
 fn flat(steps: &[StepView]) -> (Trades, Deltas, usize, usize) {
 	let mut t = Vec::new();
 	let mut d = Vec::new();
@@ -221,96 +313,4 @@ fn report(who: &str, steps: &[StepView]) {
 			s.mc
 		);
 	}
-}
-
-pub fn run(f: &mut Frng, verbose: bool) -> Result<(), String> {
-	let Session { msgs, stamps, cell, .. } = stream::session(f);
-	if msgs.is_empty() {
-		return Ok(());
-	}
-	let want = Pushed::of(&msgs);
-	let n = msgs.len();
-	let dir = tempdir().expect("temp dir");
-	let (steps, _) = live(msgs, &stamps, Catalog::new(dir.path()), false);
-	if verbose {
-		eprintln!("session: {n} msgs, cell={cell}ns");
-		report("live", &steps);
-	}
-	weave_oracles("live", &steps)?;
-
-	// 5. under `Live`, nothing is held back: what the sinks pushed is what a drained feed emitted.
-	let (t, d, oi, mc) = flat(&steps);
-	check!(t.len() == want.trades, "live held back trades: {} of {} emitted", t.len(), want.trades);
-	check!(oi == want.oi, "live held back oi: {oi} of {} emitted", want.oi);
-	check!(mc == want.mc, "live held back mc: {mc} of {} emitted", want.mc);
-
-	// 6. every element exactly once, in key order. The trade lane numbers its own elements from 1 on
-	//    ingest, so the flattened stream must *be* that sequence.
-	let seqs: Vec<u64> = t.iter().map(|&(s, ..)| s).collect();
-	check!(seqs == (1..=want.trades as u64).collect::<Vec<_>>(), "the trade lane is not its own sequence: {seqs:?}");
-	let dseqs: Vec<u64> = d.iter().map(|&(s, ..)| s).collect();
-	check!(
-		dseqs == (1..=dseqs.len() as u64).collect::<Vec<_>>(),
-		"the delta lane dropped, repeated or reordered an element: {dseqs:?}"
-	);
-	Ok(())
-}
-
-pub fn run_round_trip(f: &mut Frng, verbose: bool) -> Result<(), String> {
-	let Session { msgs, stamps, read, cell } = stream::session(f);
-	if msgs.is_empty() {
-		return Ok(());
-	}
-	let n = msgs.len();
-	let dir = tempdir().expect("temp dir");
-	let catalog = Catalog::new(dir.path());
-	let (live_steps, live_book) = live(msgs, &stamps, catalog.clone(), true);
-	let lanes = recorded(&live_steps);
-	if lanes.is_empty() {
-		return Ok(()); // nothing was written, so there is nothing to read back
-	}
-
-	// Real receptions are recorded, so a replay short-circuits latency simulation and the weave key
-	// it reconstructs is the one live issued — equality is exact rather than distributional.
-	let latency = LatencyConfig {
-		p68: std::time::Duration::from_millis(10),
-		p95: std::time::Duration::from_millis(30),
-		p997: std::time::Duration::from_millis(90),
-		seed: 1,
-	};
-	// Two replays of one recording: the generated clock, and `EVENT`, which is the finest a replay can
-	// be read at and the only grouping under which a tie is a tie. Same events out of both, whatever
-	// the read clock did to how they arrived — which is the persistence layer's half of
-	// `rates.folds.exactly-once`, one tier below the graph's.
-	let at = |read| {
-		let mut r = Replay::new(&catalog, ExchangeName::Bybit, symbol(), Ts::from_nanos(0), Ts::from_nanos(i64::MAX), &lanes, latency, read);
-		collect(&mut r)
-	};
-	let (replay_steps, replay_book) = at(read);
-	let (event_steps, event_book) = at(ReadClock::EVENT);
-	if verbose {
-		eprintln!("session: {n} msgs, cell={cell}ns, lanes={lanes:?}");
-		report("live", &live_steps);
-		report("replay", &replay_steps);
-		report("event", &event_steps);
-	}
-
-	// the weave promises hold of a replay exactly as they hold of live — same weaver, other source.
-	weave_oracles("replay", &replay_steps)?;
-	weave_oracles("event", &event_steps)?;
-	tie_oracle(&event_steps)?;
-
-	let (lt, ld, loi, lmc) = flat(&live_steps);
-	for (who, steps, book) in [("replay", &replay_steps, &replay_book), ("event", &event_steps, &event_book)] {
-		let (rt, rd, roi, rmc) = flat(steps);
-		check!(lt == rt, "{who} lost, reordered or invented trades:\n  live   {lt:?}\n  {who} {rt:?}");
-		check!(ld == rd, "{who} lost, reordered or invented deltas:\n  live   {ld:?}\n  {who} {rd:?}");
-		check!(loi == roi, "{who} read back {roi} oi rows, live emitted {loi}");
-		check!(lmc == rmc, "{who} read back {rmc} mc rows, live emitted {lmc}");
-		check!(
-			live_book == *book,
-			"the recorded delta lane folds to a different book under {who}:\n  live  {live_book:?}\n  {who} {book:?}"
-		);
-	}
-	Ok(())
 }

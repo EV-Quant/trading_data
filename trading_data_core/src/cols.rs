@@ -149,13 +149,6 @@ pub enum FrameKind {
 	Correction,
 }
 
-fn span(exec: &[Ts<Venue>]) -> Span<Venue> {
-	match (exec.first(), exec.last()) {
-		(Some(&f), Some(&l)) => Span::new(f, l),
-		_ => Span::default(),
-	}
-}
-
 /// Owned twin of [`TradeCols`]: lane buffer, `Nudge` scratch and ingest accumulator in one.
 #[derive(Clone, Debug, Default)]
 pub struct TradeBuf {
@@ -170,7 +163,6 @@ pub struct TradeBuf {
 	price: Vec<i32>,
 	qty: Vec<u32>,
 }
-
 impl TradeBuf {
 	pub fn new(prec: PrecisionPriceQty) -> Self {
 		Self { prec, ..Default::default() }
@@ -282,6 +274,13 @@ impl TradeBuf {
 			}
 			_ => unreachable!("TradeCols flattens to (price, qty)"),
 		}
+	}
+}
+
+fn span(exec: &[Ts<Venue>]) -> Span<Venue> {
+	match (exec.first(), exec.last()) {
+		(Some(&f), Some(&l)) => Span::new(f, l),
+		_ => Span::default(),
 	}
 }
 

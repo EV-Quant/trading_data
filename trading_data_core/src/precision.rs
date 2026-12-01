@@ -9,6 +9,34 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, derive_more::Display, derive_more::From, derive_more::FromStr, derive_more::Into)]
 #[serde(transparent)]
 pub struct Precision(pub i8);
+impl Precision {
+	/// Raw ticks per unit. Hoist it once per run and divide inside the loop — the raw column is
+	/// what the venue sent and what the disk holds, so this is the only decode there is.
+	pub fn scale(self) -> f64 {
+		debug_assert!((-18..=18).contains(&self.0), "precision 10^{} is outside the 10^-18..=10^18 the tables hold", self.0);
+		*POW10F.get((self.0 as isize + 18) as usize).expect("precision within the i64 raw's decimal range")
+	}
+
+	pub fn parse_i32(self, s: &str) -> i32 {
+		i32::try_from(realigned(s, self)).expect("realigned digits fit i32")
+	}
+
+	pub fn parse_u32(self, s: &str) -> u32 {
+		u32::try_from(realigned(s, self)).expect("realigned digits fit u32")
+	}
+
+	/// For values past a 32-bit raw — a nanosecond epoch is the only one we have.
+	pub fn parse_i64(self, s: &str) -> i64 {
+		realigned(s, self)
+	}
+}
+
+/// Per-batch precision shared across all levels / trades in a book / trade batch.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, derive_new::new)]
+pub struct PrecisionPriceQty {
+	pub price: Precision,
+	pub qty: Precision,
+}
 
 /// The only exponents an i64 raw can hold, and the only ones [`realigned`] admits. Tabulated
 /// because `checked_pow` is a multiply-and-check loop run once per parsed number.
@@ -45,28 +73,6 @@ fn pow10(exp: u32) -> i64 {
 	*POW10.get(exp as usize).expect("precision gap fits i64")
 }
 
-impl Precision {
-	/// Raw ticks per unit. Hoist it once per run and divide inside the loop — the raw column is
-	/// what the venue sent and what the disk holds, so this is the only decode there is.
-	pub fn scale(self) -> f64 {
-		debug_assert!((-18..=18).contains(&self.0), "precision 10^{} is outside the 10^-18..=10^18 the tables hold", self.0);
-		*POW10F.get((self.0 as isize + 18) as usize).expect("precision within the i64 raw's decimal range")
-	}
-
-	pub fn parse_i32(self, s: &str) -> i32 {
-		i32::try_from(realigned(s, self)).expect("realigned digits fit i32")
-	}
-
-	pub fn parse_u32(self, s: &str) -> u32 {
-		u32::try_from(realigned(s, self)).expect("realigned digits fit u32")
-	}
-
-	/// For values past a 32-bit raw — a nanosecond epoch is the only one we have.
-	pub fn parse_i64(self, s: &str) -> i64 {
-		realigned(s, self)
-	}
-}
-
 /// Re-align a decimal string onto `precision`'s tick. Trailing zeros are insignificant (Binance
 /// pads `.24` to `.24000000`); a significant digit the tick cannot hold is a feed/config mismatch
 /// and panics. Runs once per level of every book message, so it walks the bytes in place rather
@@ -99,19 +105,16 @@ fn realigned(s: &str, precision: Precision) -> i64 {
 	}
 }
 
-/// Per-batch precision shared across all levels / trades in a book / trade batch.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize, derive_new::new)]
-pub struct PrecisionPriceQty {
-	pub price: Precision,
-	pub qty: Precision,
-}
-
 /// Re-scale `raw` from one tick onto another. Upscaling is exact or overflows; downscaling is only
 /// defined when the digits it drops are zero — anything else is the same feed/config mismatch
 /// [`realigned`] rejects.
 fn realign(raw: i64, from: Precision, to: Precision) -> i64 {
-	debug_assert!(
-		(-18..=18).contains(&from.0) && (-18..=18).contains(&to.0),
+	debug_assert!((-18..=18).contains(&from.0),
+		"realigning 10^{} → 10^{}, outside the 10^-18..=10^18 the tables hold",
+		from.0,
+		to.0
+	);
+	debug_assert!((-18..=18).contains(&to.0),
 		"realigning 10^{} → 10^{}, outside the 10^-18..=10^18 the tables hold",
 		from.0,
 		to.0

@@ -5,6 +5,18 @@
 use trading_data_dag::{Bump, Cell, DepOuts, Flat, Folding, Glance, Horizon, Over, Runs, Sampling, Stamped, always_present, graph, node, slice_nudge};
 use v_utils::Timeframe;
 
+/// `Elems(n)` is a count until the producer's clock says what it is worth in wall clock. Const, so
+/// the conversion a replay would derive its warmup depth through is checked where it is declared.
+const _: () = {
+	let clock = match <Minutely as Cell>::CLOCK {
+		Some(tf) => tf,
+		None => panic!("the clocked node under test declares one"),
+	};
+	assert!(Horizon::Elems(14).span(clock).0 == 14 * 60_000);
+	assert!(Horizon::Over(Timeframe(300_000)).span(clock).0 == 300_000);
+	assert!(Horizon::Unit.span(clock).0 == 60_000);
+};
+
 /// One unit of `v` is one second of `ts`, so a fixture's numbers double as its timeline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Tick {
@@ -145,18 +157,6 @@ graph! {
 	out GOut;
 	outputs { minutely: Minutely, continuous: Continuous, closes: Closes, joined: Joined }
 }
-
-/// `Elems(n)` is a count until the producer's clock says what it is worth in wall clock. Const, so
-/// the conversion a replay would derive its warmup depth through is checked where it is declared.
-const _: () = {
-	let clock = match <Minutely as Cell>::CLOCK {
-		Some(tf) => tf,
-		None => panic!("the clocked node under test declares one"),
-	};
-	assert!(Horizon::Elems(14).span(clock).0 == 14 * 60_000);
-	assert!(Horizon::Over(Timeframe(300_000)).span(clock).0 == 300_000);
-	assert!(Horizon::Unit.span(clock).0 == 60_000);
-};
 
 /// The API under test, in one function: a tick timeline and how the message stream is cut across it
 /// in, the two series out. Every case below differs in the cut and in nothing else.

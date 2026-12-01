@@ -18,103 +18,6 @@ use crate::{
 	ty::{self, Wrap},
 };
 
-/// `#[node]`, `#[node(latch)]`, `#[node(anchored)]`, `#[node(clocked)]` — the flags the impl cannot
-/// state on its own: `Latch` and `Rewound` are second impls and a node has only one shim, and whether
-/// a leading dep is clocked is the graph's to derive.
-struct Flags {
-	latch: bool,
-	anchored: bool,
-	/// A count-weighted body, which says something about time only over a clocked series.
-	clocked: bool,
-}
-impl Parse for Flags {
-	fn parse(input: ParseStream) -> syn::Result<Self> {
-		let mut f = Flags {
-			latch: false,
-			anchored: false,
-			clocked: false,
-		};
-		for i in Punctuated::<Ident, Token![,]>::parse_terminated(input)? {
-			match i.to_string().as_str() {
-				"latch" => f.latch = true,
-				"anchored" => f.anchored = true,
-				"clocked" => f.clocked = true,
-				_ => return Err(syn::Error::new(i.span(), "expected `latch`, `anchored` or `clocked`")),
-			}
-		}
-		Ok(f)
-	}
-}
-
-fn assoc<'i>(item: &'i ItemImpl, name: &str) -> Option<&'i Type> {
-	item.items.iter().find_map(|i| match i {
-		ImplItem::Type(t) if t.ident == name => Some(&t.ty),
-		_ => None,
-	})
-}
-
-/// The shim's own name, and the metavariables its caller fills: one `{shim} {arg}` pair per generic
-/// parameter, in declaration order, so a dep that *is* a parameter can still say where to ask about
-/// it.
-struct Sig {
-	name: Ident,
-	params: Vec<(Ident, bool)>,
-}
-
-impl Sig {
-	/// The substitution list `ty::shimify` rewrites against — const parameters included, so a
-	/// `Folding<Trades, Over<TF>>` dep becomes `Folding<Trades, Over<$TF>>`.
-	fn idents(&self) -> Vec<Ident> {
-		self.params.iter().map(|(i, _)| i.clone()).collect()
-	}
-}
-
-fn signature(item: &ItemImpl, prefix: &str) -> Result<Sig> {
-	let Type::Path(p) = &*item.self_ty else {
-		return Err(Diag::spanned(&item.self_ty, "`#[node]` wants a named cell as the self type")
-			.note("the shim that publishes this impl's deps is named after the cell, so the cell has to have a name"));
-	};
-	let last = &p.path.segments.last().expect("a path has a segment").ident;
-	Ok(Sig {
-		name: Ident::new(&format!("{prefix}{last}"), last.span()),
-		params: item
-			.generics
-			.params
-			.iter()
-			.filter_map(|p| match p {
-				syn::GenericParam::Type(t) => Some((t.ident.clone(), false)),
-				syn::GenericParam::Const(c) => Some((c.ident.clone(), true)),
-				syn::GenericParam::Lifetime(_) => None,
-			})
-			.collect(),
-	})
-}
-
-/// Where a *shim body* spells the shim answering for one of its deps, and the one place the two
-/// readings of an unqualified cell part ways. rust#52234 leaves a macro-expanded `macro_export`
-/// macro unreachable by absolute path *within its own crate*, so a bare cell is asked for
-/// textually — which is why a graph reaching it must live in the crate that declares it. A cell
-/// written `crate::C` says the opposite: it is asked for through `$crate::`, which resolves only
-/// once the shim is pasted into a graph elsewhere.
-fn dep_shim(ty: &Type, prefix: &str) -> Result<TokenStream> {
-	let mac = ty::shim_path(ty, prefix)?;
-	match ty {
-		Type::Path(p) if p.path.segments.first().is_some_and(|s| s.ident == "crate") => Ok(ty::shimify(quote!(crate::#mac), &[], &TokenStream::new())),
-		_ => Ok(mac),
-	}
-}
-
-fn matcher(sig: &Sig) -> TokenStream {
-	let args = sig.params.iter().map(|(p, is_const)| {
-		let shim = Ident::new(&format!("__shim_{p}"), p.span());
-		// a const argument is exactly one token tree, and a `:ty` fragment is not known to re-parse
-		// there. The shim slot stays for positional alignment; a const parameter's body never uses it.
-		let arg = if *is_const { quote!($#p:tt) } else { quote!($#p:ty) };
-		quote!({ $#shim:path } { #arg })
-	});
-	quote!(($__driver:path, [ #(#args),* ], @state $($__state:tt)*))
-}
-
 /// The body traits, as a reader has to be able to pick between them. Spelled once: three of the
 /// messages below are the same list read from a different angle.
 const BODIES: &str =
@@ -266,24 +169,6 @@ pub fn node(attr: TokenStream, item: TokenStream) -> Result<TokenStream> {
 	})
 }
 
-struct Alias {
-	attrs: Vec<syn::Attribute>,
-	vis: Visibility,
-	name: Ident,
-	ty: Type,
-}
-impl Parse for Alias {
-	fn parse(input: ParseStream) -> syn::Result<Self> {
-		let attrs = input.call(syn::Attribute::parse_outer)?;
-		let vis = input.parse()?;
-		let name = input.parse()?;
-		input.parse::<Token![=]>()?;
-		let ty = input.parse()?;
-		input.parse::<Token![;]>()?;
-		Ok(Alias { attrs, vis, name, ty })
-	}
-}
-
 /// A `type` alias is invisible to macros, so a graph reached through one would find no shim. This
 /// declares the alias *and* the forwarding row — which reports the aliased cell's own spelling, so
 /// naming a node both ways still lands on one field.
@@ -319,4 +204,119 @@ pub fn node_alias(input: TokenStream) -> Result<TokenStream> {
 			};
 		}
 	})
+}
+
+/// `#[node]`, `#[node(latch)]`, `#[node(anchored)]`, `#[node(clocked)]` — the flags the impl cannot
+/// state on its own: `Latch` and `Rewound` are second impls and a node has only one shim, and whether
+/// a leading dep is clocked is the graph's to derive.
+struct Flags {
+	latch: bool,
+	anchored: bool,
+	/// A count-weighted body, which says something about time only over a clocked series.
+	clocked: bool,
+}
+impl Parse for Flags {
+	fn parse(input: ParseStream) -> syn::Result<Self> {
+		let mut f = Flags {
+			latch: false,
+			anchored: false,
+			clocked: false,
+		};
+		for i in Punctuated::<Ident, Token![,]>::parse_terminated(input)? {
+			match i.to_string().as_str() {
+				"latch" => f.latch = true,
+				"anchored" => f.anchored = true,
+				"clocked" => f.clocked = true,
+				_ => return Err(syn::Error::new(i.span(), "expected `latch`, `anchored` or `clocked`")),
+			}
+		}
+		Ok(f)
+	}
+}
+
+fn assoc<'i>(item: &'i ItemImpl, name: &str) -> Option<&'i Type> {
+	item.items.iter().find_map(|i| match i {
+		ImplItem::Type(t) if t.ident == name => Some(&t.ty),
+		_ => None,
+	})
+}
+
+/// The shim's own name, and the metavariables its caller fills: one `{shim} {arg}` pair per generic
+/// parameter, in declaration order, so a dep that *is* a parameter can still say where to ask about
+/// it.
+struct Sig {
+	name: Ident,
+	params: Vec<(Ident, bool)>,
+}
+
+impl Sig {
+	/// The substitution list `ty::shimify` rewrites against — const parameters included, so a
+	/// `Folding<Trades, Over<TF>>` dep becomes `Folding<Trades, Over<$TF>>`.
+	fn idents(&self) -> Vec<Ident> {
+		self.params.iter().map(|(i, _)| i.clone()).collect()
+	}
+}
+
+fn signature(item: &ItemImpl, prefix: &str) -> Result<Sig> {
+	let Type::Path(p) = &*item.self_ty else {
+		return Err(Diag::spanned(&item.self_ty, "`#[node]` wants a named cell as the self type")
+			.note("the shim that publishes this impl's deps is named after the cell, so the cell has to have a name"));
+	};
+	let last = &p.path.segments.last().expect("a path has a segment").ident;
+	Ok(Sig {
+		name: Ident::new(&format!("{prefix}{last}"), last.span()),
+		params: item
+			.generics
+			.params
+			.iter()
+			.filter_map(|p| match p {
+				syn::GenericParam::Type(t) => Some((t.ident.clone(), false)),
+				syn::GenericParam::Const(c) => Some((c.ident.clone(), true)),
+				syn::GenericParam::Lifetime(_) => None,
+			})
+			.collect(),
+	})
+}
+
+/// Where a *shim body* spells the shim answering for one of its deps, and the one place the two
+/// readings of an unqualified cell part ways. rust#52234 leaves a macro-expanded `macro_export`
+/// macro unreachable by absolute path *within its own crate*, so a bare cell is asked for
+/// textually — which is why a graph reaching it must live in the crate that declares it. A cell
+/// written `crate::C` says the opposite: it is asked for through `$crate::`, which resolves only
+/// once the shim is pasted into a graph elsewhere.
+fn dep_shim(ty: &Type, prefix: &str) -> Result<TokenStream> {
+	let mac = ty::shim_path(ty, prefix)?;
+	match ty {
+		Type::Path(p) if p.path.segments.first().is_some_and(|s| s.ident == "crate") => Ok(ty::shimify(quote!(crate::#mac), &[], &TokenStream::new())),
+		_ => Ok(mac),
+	}
+}
+
+fn matcher(sig: &Sig) -> TokenStream {
+	let args = sig.params.iter().map(|(p, is_const)| {
+		let shim = Ident::new(&format!("__shim_{p}"), p.span());
+		// a const argument is exactly one token tree, and a `:ty` fragment is not known to re-parse
+		// there. The shim slot stays for positional alignment; a const parameter's body never uses it.
+		let arg = if *is_const { quote!($#p:tt) } else { quote!($#p:ty) };
+		quote!({ $#shim:path } { #arg })
+	});
+	quote!(($__driver:path, [ #(#args),* ], @state $($__state:tt)*))
+}
+
+struct Alias {
+	attrs: Vec<syn::Attribute>,
+	vis: Visibility,
+	name: Ident,
+	ty: Type,
+}
+impl Parse for Alias {
+	fn parse(input: ParseStream) -> syn::Result<Self> {
+		let attrs = input.call(syn::Attribute::parse_outer)?;
+		let vis = input.parse()?;
+		let name = input.parse()?;
+		input.parse::<Token![=]>()?;
+		let ty = input.parse()?;
+		input.parse::<Token![;]>()?;
+		Ok(Alias { attrs, vis, name, ty })
+	}
 }

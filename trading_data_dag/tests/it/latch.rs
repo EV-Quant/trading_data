@@ -8,6 +8,9 @@
 
 use trading_data_dag::{Blind, Bump, Cell, DepOuts, Episode, Flat, Gate, Gating, Glance, Latch, graph, node, slice_nudge};
 
+const PULSE: &[Pulse] = &[Pulse];
+
+const IDLE: &[Pulse] = &[];
 #[derive(Clone, Copy, Debug)]
 struct Pulse;
 impl Flat for Pulse {
@@ -146,9 +149,6 @@ graph! {
 	out GOut;
 	outputs { deprec: Deprec, live: Live, ticks: Ticks }
 }
-
-const PULSE: &[Pulse] = &[Pulse];
-const IDLE: &[Pulse] = &[];
 
 #[test]
 fn arm_terminal_commutate_rearm() {

@@ -4,6 +4,11 @@ use trading_data_dag::{
 	Carried, Cell, DepReads, Env, Folding, Folds, Nudge, Present, Reading, Series, Slots, Tag, Unbounded, Vars, Witness, absent, constant, lt, min, node, select, slice_nudge, sum,
 };
 
+/// Env layout: the sample, then the state — samples seen (saturating once both the head and the
+/// warmup are full), the tail's weighted sum and its weight, and the head itself, newest first.
+const COUNT: usize = 1;
+
+const RING: usize = 4;
 /// The exponent of a [`Zipf`] — a number an app reading it from a config file has no const to give.
 pub trait ZipfSpec: 'static {
 	/// How [`Zipf`] spells this spec in its own [`Cell::NAME`].
@@ -31,11 +36,9 @@ pub struct Zipf<X, S, const N: usize> {
 	warmup: usize,
 	_wiring: PhantomData<(X, S)>,
 }
-
-/// Env layout: the sample, then the state — samples seen (saturating once both the head and the
-/// warmup are full), the tail's weighted sum and its weight, and the head itself, newest first.
-const COUNT: usize = 1;
-const RING: usize = 4;
+impl<X: Series<Item = Reading> + Nudge, S: ZipfSpec, const N: usize> Zipf<X, S, N> {
+	const TAG: Tag = Tag::of("Zipf", &[X::NAME, S::NAME]).count(N);
+}
 
 impl<X, S, const N: usize> Clone for Zipf<X, S, N> {
 	fn clone(&self) -> Self {
@@ -64,9 +67,6 @@ impl<X, S: ZipfSpec, const N: usize> Default for Zipf<X, S, N> {
 			_wiring: PhantomData,
 		}
 	}
-}
-impl<X: Series<Item = Reading> + Nudge, S: ZipfSpec, const N: usize> Zipf<X, S, N> {
-	const TAG: Tag = Tag::of("Zipf", &[X::NAME, S::NAME]).count(N);
 }
 impl<X: Series<Item = Reading> + Nudge, S: ZipfSpec, const N: usize> Cell for Zipf<X, S, N> {
 	type Out<'t> = &'t [Reading];

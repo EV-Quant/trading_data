@@ -5,6 +5,8 @@
 use trading_data_dag::{Blind, Buffer, Cell, DepOuts, Horizon};
 use trading_data_macros::node;
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [f64];
@@ -26,5 +28,3 @@ impl Blind for Windowed {
 		s.all().len() as f64
 	}
 }
-
-fn main() {}

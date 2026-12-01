@@ -22,11 +22,11 @@ tag = false # `publish = false`, so a version tag for it is noise
 color-eyre.workspace = true
 # The only edge pointing out of this workspace, declared here rather than in the root manifest so
 # `trading_data` itself has no path back to a venue adapter.
-exchange_interactions = { workspace = true }
+exchange_interactions.workspace = true
 exec_viz.workspace = true
 miette.workspace = true
 tokio.workspace = true
-trading_data = { workspace = true }
+trading_data.workspace = true
 v_utils.workspace = true
 
 [lints]

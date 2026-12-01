@@ -22,13 +22,6 @@ use crate::{Batch as _, Horizon, Nudge, Rows, Stamped};
 pub struct Ring<T> {
 	rows: Rows<T>,
 }
-
-// hand-written: `derive` would demand `T: Default`, which no retained row is.
-impl<T> Default for Ring<T> {
-	fn default() -> Self {
-		Self { rows: Rows::default() }
-	}
-}
 impl<T: Copy + Stamped> Ring<T> {
 	/// One tick's batch, empty batches included — `fresh` is what the reading is rate-preserving
 	/// against, so a tick that published nothing has to say so.
@@ -40,5 +33,12 @@ impl<T: Copy + Stamped> Ring<T> {
 	/// the call site — the horizon lives in the type, and nothing else can supply it.
 	pub fn hist<B: Nudge<Scratch = Rows<T>>>(&self) -> B::Out<'_> {
 		B::view(&self.rows)
+	}
+}
+
+// hand-written: `derive` would demand `T: Default`, which no retained row is.
+impl<T> Default for Ring<T> {
+	fn default() -> Self {
+		Self { rows: Rows::default() }
 	}
 }

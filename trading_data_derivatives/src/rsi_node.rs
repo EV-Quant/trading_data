@@ -13,6 +13,10 @@ use crate::bar::Bar;
 /// a reading off the retention (`Buffering<B, Elems<2>>`) rather than a close the node remembers,
 /// which is what leaves nothing for a state to be carried in.
 pub struct RsiDelta<B>(PhantomData<B>);
+impl<B: Series<Item = Bar>> RsiDelta<B> {
+	const TAG: Tag = Tag::of("RsiDelta", &[B::NAME]);
+}
+
 impl<B> Clone for RsiDelta<B> {
 	fn clone(&self) -> Self {
 		Self(PhantomData)
@@ -22,9 +26,6 @@ impl<B> Default for RsiDelta<B> {
 	fn default() -> Self {
 		Self(PhantomData)
 	}
-}
-impl<B: Series<Item = Bar>> RsiDelta<B> {
-	const TAG: Tag = Tag::of("RsiDelta", &[B::NAME]);
 }
 impl<B: Series<Item = Bar>> Cell for RsiDelta<B> {
 	type Out<'t> = &'t [Reading];
@@ -103,6 +104,10 @@ half!(Losses, -1.0, "The down moves of `X` as a positive magnitude, and zero whe
 /// `100 - 100/(1 + U/D)` over an average of a series' [`Gains`] and one of its [`Losses`]. Which
 /// average is the wiring's to say: Wilder's is the classic RSI.
 pub struct Rsi<U, D>(PhantomData<(U, D)>);
+impl<U: Series<Item = Reading> + Nudge, D: Series<Item = Reading> + Nudge> Rsi<U, D> {
+	const TAG: Tag = Tag::of("Rsi", &[U::NAME, D::NAME]);
+}
+
 impl<U, D> Clone for Rsi<U, D> {
 	fn clone(&self) -> Self {
 		Self(PhantomData)
@@ -112,9 +117,6 @@ impl<U, D> Default for Rsi<U, D> {
 	fn default() -> Self {
 		Self(PhantomData)
 	}
-}
-impl<U: Series<Item = Reading> + Nudge, D: Series<Item = Reading> + Nudge> Rsi<U, D> {
-	const TAG: Tag = Tag::of("Rsi", &[U::NAME, D::NAME]);
 }
 impl<U: Series<Item = Reading> + Nudge, D: Series<Item = Reading> + Nudge> Cell for Rsi<U, D> {
 	type Out<'t> = &'t [Reading];

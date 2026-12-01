@@ -1,6 +1,8 @@
 use trading_data_dag::Cell;
 use trading_data_macros::graph;
 
+fn main() {}
+
 struct N;
 impl Cell for N {
 	type Out<'t> = f64;
@@ -14,5 +16,3 @@ graph! {
 	out GOut;
 	outputs { n: N }
 }
-
-fn main() {}

@@ -12,38 +12,13 @@ use crate::{
 	ty::{self, Wrap},
 };
 
-/// Where a dep spelling lands. Two readings of one answer: the demand rule walks the sweep alone,
-/// while a rendered graph has to place a root edge too.
-#[derive(Clone, Copy)]
-enum At {
-	Root(usize),
-	Node(usize),
-}
-
-/// One edge, as the demand pass reads it: what it points at, and which of the three dep kinds it
-/// carries that the rule turns on.
-struct Edge {
-	at: At,
-	gate: bool,
-	fold: bool,
-	/// [`Cell::RETAINED`](trading_data_dag::Cell::RETAINED) as the driver spelled it — a buffer or a
-	/// carry stands into the next tick whatever the node behind it is.
-	retain: bool,
-}
-
-impl Edge {
-	/// `None` where the dep names a root — the only reading the demand rule takes.
-	fn to(&self) -> Option<usize> {
-		match self.at {
-			At::Node(i) => Some(i),
-			At::Root(_) => None,
-		}
-	}
-}
-
-fn key_of(ts: &TokenStream) -> Result<String> {
-	Ok(ty::norm(&ty::parse_type(&ty::flatten(ts.clone()))?))
-}
+/// A node's demand, as the graph can state it: `⋁ over consumers c of (demand(c) ∧ ⋀ gates(c))`, in
+/// disjunctive normal form over gate node indices. One empty conjunct is `true` — the answer for an
+/// output and for anything pinned.
+///
+/// A set could only have meant AND, and two consumers behind *different* gates intersect to nothing,
+/// which reads as "always demanded" — sound, but the degenerate answer.
+pub type Dnf = Vec<Vec<usize>>;
 
 /// The cell a dep spelling names, wrapper stripped and aliases resolved — the reason `visit`
 /// canonicalizes too: an alias is a second spelling of one series rather than a second series.
@@ -52,62 +27,6 @@ pub fn cell(st: &State, ts: &TokenStream) -> Result<(String, Wrap)> {
 	let named = ty::norm(&cell);
 	Ok((st.aliases.iter().find(|(a, _)| *a == named).map_or(named, |(_, answered)| answered.clone()), wrap))
 }
-
-/// The key a dep or output spelling was recorded under — `visit`'s reading of it, wrapper and all.
-fn spelling(st: &State, ts: &TokenStream) -> Result<(String, Wrap)> {
-	let (cell, wrap) = cell(st, ts)?;
-	let key = match wrap {
-		Wrap::Buf { .. } => format!("Buffer<{cell}>"),
-		_ => cell,
-	};
-	Ok((key, wrap))
-}
-
-/// The node a dep spelling reads — the same three readings `resolve::visit` walks, in that order,
-/// plus the alias table, since a spelling need not be a key.
-fn target(st: &State, order: &[String], key: &str) -> Result<At> {
-	if let Some(i) = order.iter().position(|k| k == key) {
-		return Ok(At::Node(i));
-	}
-	for (r, root) in st.cfg.roots.iter().enumerate() {
-		if key_of(&root.ty)? == key {
-			return Ok(At::Root(r));
-		}
-	}
-	let Some((_, answered)) = st.aliases.iter().find(|(a, _)| a == key) else {
-		return Err(Diag::new(
-			Span::call_site(),
-			format!("`{key}` is no root, node, alias or buffer of this graph — the walk resolved it, so a demand pass that cannot is a driver bug"),
-		));
-	};
-	match order.iter().position(|k| k == answered) {
-		Some(i) => Ok(At::Node(i)),
-		None => Err(Diag::new(Span::call_site(), format!("`{key}` aliases `{answered}`, which the walk never stepped"))),
-	}
-}
-
-fn edges(st: &State, order: &[String], n: &NodeInfo) -> Result<Vec<Edge>> {
-	n.deps
-		.iter()
-		.map(|d| {
-			let (key, wrap) = spelling(st, &d.ty)?;
-			Ok(Edge {
-				at: target(st, order, &key)?,
-				gate: matches!(wrap, Wrap::Gate),
-				fold: matches!(wrap, Wrap::Fold),
-				retain: matches!(wrap, Wrap::Buf { .. } | Wrap::Sample),
-			})
-		})
-		.collect()
-}
-
-/// A node's demand, as the graph can state it: `⋁ over consumers c of (demand(c) ∧ ⋀ gates(c))`, in
-/// disjunctive normal form over gate node indices. One empty conjunct is `true` — the answer for an
-/// output and for anything pinned.
-///
-/// A set could only have meant AND, and two consumers behind *different* gates intersect to nothing,
-/// which reads as "always demanded" — sound, but the degenerate answer.
-pub type Dnf = Vec<Vec<usize>>;
 
 /// Why the rule below never suppresses a node. Read in the order the variants are written, so a node
 /// answering to more than one reason names the first — which is also the order the rule's `||` chain
@@ -124,7 +43,6 @@ pub enum Pin {
 	Flow,
 	Output,
 }
-
 impl Pin {
 	/// Whether this reason makes the node run unconditionally *upstream* — an output is demanded, but
 	/// only on the ticks its own gates let it run, so it is not one of these.
@@ -147,19 +65,6 @@ pub struct Demand {
 	/// Per `outputs` entry, the node it names — `None` where it names a root, which is stepped by
 	/// nobody and so has no sweep index.
 	pub outputs: Vec<Option<usize>>,
-}
-
-fn truth() -> Vec<BTreeSet<usize>> {
-	vec![BTreeSet::new()]
-}
-
-/// `a ∨ b`, kept from growing by absorption — `A ∨ (A∧B) = A`, which is also what collapses the whole
-/// formula the moment one disjunct is the empty conjunct.
-fn or(mut a: Vec<BTreeSet<usize>>, b: Vec<BTreeSet<usize>>) -> Vec<BTreeSet<usize>> {
-	a.extend(b);
-	a.sort();
-	a.dedup();
-	a.iter().filter(|c| !a.iter().any(|o| o.len() < c.len() && o.is_subset(c))).cloned().collect()
 }
 
 /// Per node in `State::order`: the condition under which its out is read by anybody, and which
@@ -318,4 +223,98 @@ pub fn suppressors(st: &State) -> Result<Demand> {
 		deps,
 		outputs: named_at,
 	})
+}
+
+/// Where a dep spelling lands. Two readings of one answer: the demand rule walks the sweep alone,
+/// while a rendered graph has to place a root edge too.
+#[derive(Clone, Copy)]
+enum At {
+	Root(usize),
+	Node(usize),
+}
+
+/// One edge, as the demand pass reads it: what it points at, and which of the three dep kinds it
+/// carries that the rule turns on.
+struct Edge {
+	at: At,
+	gate: bool,
+	fold: bool,
+	/// [`Cell::RETAINED`](trading_data_dag::Cell::RETAINED) as the driver spelled it — a buffer or a
+	/// carry stands into the next tick whatever the node behind it is.
+	retain: bool,
+}
+
+impl Edge {
+	/// `None` where the dep names a root — the only reading the demand rule takes.
+	fn to(&self) -> Option<usize> {
+		match self.at {
+			At::Node(i) => Some(i),
+			At::Root(_) => None,
+		}
+	}
+}
+
+fn key_of(ts: &TokenStream) -> Result<String> {
+	Ok(ty::norm(&ty::parse_type(&ty::flatten(ts.clone()))?))
+}
+
+/// The key a dep or output spelling was recorded under — `visit`'s reading of it, wrapper and all.
+fn spelling(st: &State, ts: &TokenStream) -> Result<(String, Wrap)> {
+	let (cell, wrap) = cell(st, ts)?;
+	let key = match wrap {
+		Wrap::Buf { .. } => format!("Buffer<{cell}>"),
+		_ => cell,
+	};
+	Ok((key, wrap))
+}
+
+/// The node a dep spelling reads — the same three readings `resolve::visit` walks, in that order,
+/// plus the alias table, since a spelling need not be a key.
+fn target(st: &State, order: &[String], key: &str) -> Result<At> {
+	if let Some(i) = order.iter().position(|k| k == key) {
+		return Ok(At::Node(i));
+	}
+	for (r, root) in st.cfg.roots.iter().enumerate() {
+		if key_of(&root.ty)? == key {
+			return Ok(At::Root(r));
+		}
+	}
+	let Some((_, answered)) = st.aliases.iter().find(|(a, _)| a == key) else {
+		return Err(Diag::new(
+			Span::call_site(),
+			format!("`{key}` is no root, node, alias or buffer of this graph — the walk resolved it, so a demand pass that cannot is a driver bug"),
+		));
+	};
+	match order.iter().position(|k| k == answered) {
+		Some(i) => Ok(At::Node(i)),
+		None => Err(Diag::new(Span::call_site(), format!("`{key}` aliases `{answered}`, which the walk never stepped"))),
+	}
+}
+
+fn edges(st: &State, order: &[String], n: &NodeInfo) -> Result<Vec<Edge>> {
+	n.deps
+		.iter()
+		.map(|d| {
+			let (key, wrap) = spelling(st, &d.ty)?;
+			Ok(Edge {
+				at: target(st, order, &key)?,
+				gate: matches!(wrap, Wrap::Gate),
+				fold: matches!(wrap, Wrap::Fold),
+				retain: matches!(wrap, Wrap::Buf { .. } | Wrap::Sample),
+			})
+		})
+		.collect()
+}
+
+fn truth() -> Vec<BTreeSet<usize>> {
+	vec![BTreeSet::new()]
+}
+
+/// `a ∨ b`, kept from growing by absorption — `A ∨ (A∧B) = A`, which is also what collapses the whole
+/// formula the moment one disjunct is the empty conjunct.
+fn or(mut a: Vec<BTreeSet<usize>>, b: Vec<BTreeSet<usize>>) -> Vec<BTreeSet<usize>> {
+	a.extend(b);
+	a.sort();
+	a.dedup();
+	a.iter().filter(|c| !a.iter().any(|o| o.len() < c.len() && o.is_subset(c))).cloned().collect()
 }

@@ -1,6 +1,8 @@
 use trading_data_dag::Cell;
 use trading_data_macros::graph;
 
+fn main() {}
+
 struct Root;
 impl Cell for Root {
 	type Out<'t> = &'t [u8];
@@ -18,5 +20,3 @@ graph! {
 	out GOut;
 	outputs { n: N }
 }
-
-fn main() {}

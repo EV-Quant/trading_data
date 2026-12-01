@@ -48,6 +48,177 @@ pub trait Expr: Copy {
 	fn lower(&self) -> Ast;
 }
 
+/// One expression per slot of a multi-slot out — what a per-element kernel evaluates to fill an
+/// item. Heterogeneous, so a tuple rather than [`Sum`]'s homogeneous array: the slots of an item are
+/// different functions of one env, and a single-slot out is the one-tuple spelled without brackets.
+pub trait Slots: Copy {
+	const LEN: usize;
+	/// Whether *any* slot may decline — [`Expr::MAYBE`] over the tuple, which is what the item being
+	/// filled owes an absence channel for.
+	const MAYBE: bool = false;
+	/// So a kernel holding an opaque `impl Slots` can check its width against the item it fills.
+	fn width(&self) -> usize {
+		Self::LEN
+	}
+
+	fn maybe(&self) -> bool {
+		Self::MAYBE
+	}
+
+	fn eval_slots(&self, env: &[f64], out: &mut [f64]);
+	/// Row-major `LEN × env.len()`, accumulated — the caller zeroes.
+	fn grad_slots(&self, env: &[f64], jac: &mut [f64]);
+	fn lower_slots(&self) -> Vec<Ast>;
+}
+/// Zero-size leaf reading `env[I]`; `I` is the dep slot it stands for.
+#[derive(Clone, Copy)]
+pub struct Var<const I: usize>;
+
+/// [`Var`] with the slot as a value, so `N` slots read alike are one type and fit a [`Sum`] or an
+/// array of [`Slots`].
+#[derive(Clone, Copy)]
+pub struct VarAt(pub usize);
+/// The only `f64` entry point into the algebra.
+#[derive(Clone, Copy)]
+pub struct Const(pub f64);
+/// No number — how a body inside the algebra declines. A leaf of its own rather than
+/// `Const(f64::NAN)` because [`Expr::MAYBE`] is what the comparing operators refuse, and a `Const`
+/// carrying a NaN would say nothing about which trees can reach one.
+#[derive(Clone, Copy)]
+pub struct Absent;
+/// Integer power, so the exponent stays exact and the derivative stays in the algebra.
+#[derive(Clone, Copy)]
+pub struct Powi<E, const N: i32>(pub E);
+/// `if c != 0 { a } else { b }`. The seed reaches the taken branch only, so a `Select` over a `Cmp`
+/// is a piecewise expression whose derivative is the taken piece's.
+#[derive(Clone, Copy)]
+pub struct Select<C, A, B>(pub C, pub A, pub B);
+/// `x` where it is a number, `fallback` where it declines — the door out of absence, and the reason
+/// it is a node rather than a `Select` written out: `Select`'s definedness is the union of its
+/// branches, where this one's is the fallback's alone.
+#[derive(Clone, Copy)]
+pub struct Or<X, F>(pub X, pub F);
+/// Homogeneous fold; heterogeneous sums chain via `+`.
+#[derive(Clone, Copy)]
+pub struct Sum<E, const N: usize>(pub [E; N]);
+
+/// Operator-ergonomics handle: `x*y + constant(2.0)` builds the nested type. Delegates every
+/// [`Expr`] method to its inner primitive.
+#[derive(Clone, Copy)]
+pub struct Ex<T: Expr>(pub T);
+
+/// The dep-slot dispenser handed to a `trading_data_dag::Symbolic` body: `v.get::<I>()` is the
+/// `Var` reading dep `I` (bounds enforced at eval time by `env` length).
+#[derive(Clone, Copy)]
+pub struct Vars;
+impl Vars {
+	pub fn get<const I: usize>(self) -> Ex<Var<I>> {
+		Ex(Var)
+	}
+
+	pub fn at(self, i: usize) -> Ex<VarAt> {
+		Ex(VarAt(i))
+	}
+}
+
+pub fn constant(c: f64) -> Ex<Const> {
+	Ex(Const(c))
+}
+
+/// How a body inside the algebra declines, which the out plane reads back as absence
+/// (`r[impl outs.absence.typed]`). Every tree reaching one carries [`Expr::MAYBE`], so the operators
+/// that cannot answer over one refuse it where it is written rather than where it lands.
+pub fn absent() -> Ex<Absent> {
+	Ex(Absent)
+}
+/// `1.0` where `x` is a number, `0.0` where it declines — how a body *reads* an absence instead of
+/// merely carrying one. Flat, and never absent itself, so it is a condition the comparing operators
+/// accept.
+pub fn present<T: Expr>(x: Ex<T>) -> Ex<Sub<Const, IsNan<T>>> {
+	Ex(Sub(Const(1.0), IsNan(x.0)))
+}
+/// `x` where it stands, `fallback` where it declines. The way out of absence: what comes back is a
+/// number exactly as often as `fallback` is one, which is what lets a body compare it.
+pub fn or<T: Expr, F: Expr>(x: Ex<T>, fallback: Ex<F>) -> Ex<Or<T, F>> {
+	Ex(Or(x.0, fallback.0))
+}
+pub fn square<T: Expr>(x: Ex<T>) -> Ex<Square<T>> {
+	Ex(Square(x.0))
+}
+pub fn abs<T: Expr>(x: Ex<T>) -> Ex<Abs<T>> {
+	Ex(Abs(x.0))
+}
+pub fn sum<T: Expr, const N: usize>(xs: [Ex<T>; N]) -> Ex<Sum<T, N>> {
+	Ex(Sum(xs.map(|x| x.0)))
+}
+pub fn sqrt<T: Expr>(x: Ex<T>) -> Ex<Sqrt<T>> {
+	Ex(Sqrt(x.0))
+}
+pub fn exp<T: Expr>(x: Ex<T>) -> Ex<Exp<T>> {
+	Ex(Exp(x.0))
+}
+pub fn powi_of<T: Expr, const N: i32>(x: Ex<T>) -> Ex<Powi<T, N>> {
+	Ex(Powi(x.0))
+}
+pub fn min<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Min<L, R>> {
+	Ex(Min(l.0, r.0))
+}
+pub fn max<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Max<L, R>> {
+	Ex(Max(l.0, r.0))
+}
+/// A comparison is the one thing an absence has no answer for, so a tree that can carry one may not
+/// reach here: `or` it against a number first, or leave the comparison out and let the absence
+/// propagate (`r[impl outs.absence.typed]`).
+pub fn lt<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Cmp<L, R>> {
+	const {
+		assert!(
+			!L::MAYBE && !R::MAYBE,
+			"nothing compares a reading that may not be there: `or(x, d)` it against a number, or drop the comparison and let the absence propagate"
+		)
+	}
+	Ex(Cmp(l.0, r.0))
+}
+/// `l > r` is `r < l`: one comparison in the algebra, read from the other side.
+pub fn gt<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Cmp<R, L>> {
+	const {
+		assert!(
+			!L::MAYBE && !R::MAYBE,
+			"nothing compares a reading that may not be there: `or(x, d)` it against a number, or drop the comparison and let the absence propagate"
+		)
+	}
+	Ex(Cmp(r.0, l.0))
+}
+/// The **condition** may not decline — a `Select` is where a body writes an absence, and a branch
+/// that cannot be chosen is no branch. The two branches stay permissive, which is the whole point.
+pub fn select<C: Expr, A: Expr, B: Expr>(c: Ex<C>, a: Ex<A>, b: Ex<B>) -> Ex<Select<C, A, B>> {
+	const {
+		assert!(
+			!C::MAYBE,
+			"a `Select` condition that may not be there decides nothing: `present(x)` is the test over an absence, and the branches are where one is written"
+		)
+	}
+	Ex(Select(c.0, a.0, b.0))
+}
+/// An [`Ast`] node paired with its evaluated value; [`fmt::Display`] renders the box-drawing
+/// intermediate-value tree from the post.
+pub struct Trace {
+	pub op: &'static str,
+	pub val: f64,
+	pub kids: Vec<Trace>,
+}
+impl Trace {
+	fn fmt_kids(&self, f: &mut fmt::Formatter<'_>, prefix: &str) -> fmt::Result {
+		for (i, k) in self.kids.iter().enumerate() {
+			let last = i == self.kids.len() - 1;
+			let conn = if last { "└──" } else { "├──" };
+			write!(f, "\n{prefix}{conn}◉ {}: {}", k.op, k.val)?;
+			let child = format!("{prefix}{}", if last { "   " } else { "│  " });
+			k.fmt_kids(f, &child)?;
+		}
+		Ok(())
+	}
+}
+
 /// `f64::powi` is std-only; repeated multiplication is exact for the small exponents this serves and
 /// keeps the crate `no_std` without a second libm call.
 fn powi(x: f64, n: i32) -> f64 {
@@ -444,37 +615,6 @@ ops! {
 	}
 }
 
-/// Zero-size leaf reading `env[I]`; `I` is the dep slot it stands for.
-#[derive(Clone, Copy)]
-pub struct Var<const I: usize>;
-/// [`Var`] with the slot as a value, so `N` slots read alike are one type and fit a [`Sum`] or an
-/// array of [`Slots`].
-#[derive(Clone, Copy)]
-pub struct VarAt(pub usize);
-/// The only `f64` entry point into the algebra.
-#[derive(Clone, Copy)]
-pub struct Const(pub f64);
-/// No number — how a body inside the algebra declines. A leaf of its own rather than
-/// `Const(f64::NAN)` because [`Expr::MAYBE`] is what the comparing operators refuse, and a `Const`
-/// carrying a NaN would say nothing about which trees can reach one.
-#[derive(Clone, Copy)]
-pub struct Absent;
-/// Integer power, so the exponent stays exact and the derivative stays in the algebra.
-#[derive(Clone, Copy)]
-pub struct Powi<E, const N: i32>(pub E);
-/// `if c != 0 { a } else { b }`. The seed reaches the taken branch only, so a `Select` over a `Cmp`
-/// is a piecewise expression whose derivative is the taken piece's.
-#[derive(Clone, Copy)]
-pub struct Select<C, A, B>(pub C, pub A, pub B);
-/// `x` where it is a number, `fallback` where it declines — the door out of absence, and the reason
-/// it is a node rather than a `Select` written out: `Select`'s definedness is the union of its
-/// branches, where this one's is the fallback's alone.
-#[derive(Clone, Copy)]
-pub struct Or<X, F>(pub X, pub F);
-/// Homogeneous fold; heterogeneous sums chain via `+`.
-#[derive(Clone, Copy)]
-pub struct Sum<E, const N: usize>(pub [E; N]);
-
 impl<const I: usize> Expr for Var<I> {
 	fn eval(&self, env: &[f64]) -> f64 {
 		env[I]
@@ -623,29 +763,6 @@ impl<E: Expr, const N: usize> Expr for Sum<E, N> {
 	}
 }
 
-/// One expression per slot of a multi-slot out — what a per-element kernel evaluates to fill an
-/// item. Heterogeneous, so a tuple rather than [`Sum`]'s homogeneous array: the slots of an item are
-/// different functions of one env, and a single-slot out is the one-tuple spelled without brackets.
-pub trait Slots: Copy {
-	const LEN: usize;
-	/// Whether *any* slot may decline — [`Expr::MAYBE`] over the tuple, which is what the item being
-	/// filled owes an absence channel for.
-	const MAYBE: bool = false;
-	/// So a kernel holding an opaque `impl Slots` can check its width against the item it fills.
-	fn width(&self) -> usize {
-		Self::LEN
-	}
-
-	fn maybe(&self) -> bool {
-		Self::MAYBE
-	}
-
-	fn eval_slots(&self, env: &[f64], out: &mut [f64]);
-	/// Row-major `LEN × env.len()`, accumulated — the caller zeroes.
-	fn grad_slots(&self, env: &[f64], jac: &mut [f64]);
-	fn lower_slots(&self) -> Vec<Ast>;
-}
-
 /// [`Ex`] rather than a blanket over [`Expr`]: a downstream crate may implement this crate's `Expr`
 /// for a tuple, which would make the blanket overlap the tuple impls below.
 impl<T: Expr> Slots for Ex<T> {
@@ -725,11 +842,6 @@ impl<S: Slots, const N: usize> Slots for [S; N] {
 	}
 }
 
-/// Operator-ergonomics handle: `x*y + constant(2.0)` builds the nested type. Delegates every
-/// [`Expr`] method to its inner primitive.
-#[derive(Clone, Copy)]
-pub struct Ex<T: Expr>(pub T);
-
 impl<T: Expr> Expr for Ex<T> {
 	const MAYBE: bool = T::MAYBE;
 
@@ -744,98 +856,6 @@ impl<T: Expr> Expr for Ex<T> {
 	fn lower(&self) -> Ast {
 		self.0.lower()
 	}
-}
-
-/// The dep-slot dispenser handed to a `trading_data_dag::Symbolic` body: `v.get::<I>()` is the
-/// `Var` reading dep `I` (bounds enforced at eval time by `env` length).
-#[derive(Clone, Copy)]
-pub struct Vars;
-impl Vars {
-	pub fn get<const I: usize>(self) -> Ex<Var<I>> {
-		Ex(Var)
-	}
-
-	pub fn at(self, i: usize) -> Ex<VarAt> {
-		Ex(VarAt(i))
-	}
-}
-
-pub fn constant(c: f64) -> Ex<Const> {
-	Ex(Const(c))
-}
-/// How a body inside the algebra declines, which the out plane reads back as absence
-/// (`r[impl outs.absence.typed]`). Every tree reaching one carries [`Expr::MAYBE`], so the operators
-/// that cannot answer over one refuse it where it is written rather than where it lands.
-pub fn absent() -> Ex<Absent> {
-	Ex(Absent)
-}
-/// `1.0` where `x` is a number, `0.0` where it declines — how a body *reads* an absence instead of
-/// merely carrying one. Flat, and never absent itself, so it is a condition the comparing operators
-/// accept.
-pub fn present<T: Expr>(x: Ex<T>) -> Ex<Sub<Const, IsNan<T>>> {
-	Ex(Sub(Const(1.0), IsNan(x.0)))
-}
-/// `x` where it stands, `fallback` where it declines. The way out of absence: what comes back is a
-/// number exactly as often as `fallback` is one, which is what lets a body compare it.
-pub fn or<T: Expr, F: Expr>(x: Ex<T>, fallback: Ex<F>) -> Ex<Or<T, F>> {
-	Ex(Or(x.0, fallback.0))
-}
-pub fn square<T: Expr>(x: Ex<T>) -> Ex<Square<T>> {
-	Ex(Square(x.0))
-}
-pub fn abs<T: Expr>(x: Ex<T>) -> Ex<Abs<T>> {
-	Ex(Abs(x.0))
-}
-pub fn sum<T: Expr, const N: usize>(xs: [Ex<T>; N]) -> Ex<Sum<T, N>> {
-	Ex(Sum(xs.map(|x| x.0)))
-}
-pub fn sqrt<T: Expr>(x: Ex<T>) -> Ex<Sqrt<T>> {
-	Ex(Sqrt(x.0))
-}
-pub fn exp<T: Expr>(x: Ex<T>) -> Ex<Exp<T>> {
-	Ex(Exp(x.0))
-}
-pub fn powi_of<T: Expr, const N: i32>(x: Ex<T>) -> Ex<Powi<T, N>> {
-	Ex(Powi(x.0))
-}
-pub fn min<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Min<L, R>> {
-	Ex(Min(l.0, r.0))
-}
-pub fn max<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Max<L, R>> {
-	Ex(Max(l.0, r.0))
-}
-/// A comparison is the one thing an absence has no answer for, so a tree that can carry one may not
-/// reach here: `or` it against a number first, or leave the comparison out and let the absence
-/// propagate (`r[impl outs.absence.typed]`).
-pub fn lt<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Cmp<L, R>> {
-	const {
-		assert!(
-			!L::MAYBE && !R::MAYBE,
-			"nothing compares a reading that may not be there: `or(x, d)` it against a number, or drop the comparison and let the absence propagate"
-		)
-	}
-	Ex(Cmp(l.0, r.0))
-}
-/// `l > r` is `r < l`: one comparison in the algebra, read from the other side.
-pub fn gt<L: Expr, R: Expr>(l: Ex<L>, r: Ex<R>) -> Ex<Cmp<R, L>> {
-	const {
-		assert!(
-			!L::MAYBE && !R::MAYBE,
-			"nothing compares a reading that may not be there: `or(x, d)` it against a number, or drop the comparison and let the absence propagate"
-		)
-	}
-	Ex(Cmp(r.0, l.0))
-}
-/// The **condition** may not decline — a `Select` is where a body writes an absence, and a branch
-/// that cannot be chosen is no branch. The two branches stay permissive, which is the whole point.
-pub fn select<C: Expr, A: Expr, B: Expr>(c: Ex<C>, a: Ex<A>, b: Ex<B>) -> Ex<Select<C, A, B>> {
-	const {
-		assert!(
-			!C::MAYBE,
-			"a `Select` condition that may not be there decides nothing: `present(x)` is the test over an absence, and the branches are where one is written"
-		)
-	}
-	Ex(Select(c.0, a.0, b.0))
 }
 
 impl<L: Expr, R: Expr> ops::Add<Ex<R>> for Ex<L> {
@@ -1043,27 +1063,6 @@ impl Ast {
 				if rest.len() == 1 { rest.pop().expect("len == 1") } else { Ast::Sum(rest) }
 			}
 		}
-	}
-}
-
-/// An [`Ast`] node paired with its evaluated value; [`fmt::Display`] renders the box-drawing
-/// intermediate-value tree from the post.
-pub struct Trace {
-	pub op: &'static str,
-	pub val: f64,
-	pub kids: Vec<Trace>,
-}
-
-impl Trace {
-	fn fmt_kids(&self, f: &mut fmt::Formatter<'_>, prefix: &str) -> fmt::Result {
-		for (i, k) in self.kids.iter().enumerate() {
-			let last = i == self.kids.len() - 1;
-			let conn = if last { "└──" } else { "├──" };
-			write!(f, "\n{prefix}{conn}◉ {}: {}", k.op, k.val)?;
-			let child = format!("{prefix}{}", if last { "   " } else { "│  " });
-			k.fmt_kids(f, &child)?;
-		}
-		Ok(())
 	}
 }
 

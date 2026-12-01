@@ -4,6 +4,8 @@
 use trading_data_dag::{Cell, DepReads, Env, Pick, Scans, Slots, Vars, Witness, slice_nudge};
 use trading_data_macros::node;
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [f64];
@@ -30,5 +32,3 @@ impl Scans for Echo {
 		v.get::<0>()
 	}
 }
-
-fn main() {}

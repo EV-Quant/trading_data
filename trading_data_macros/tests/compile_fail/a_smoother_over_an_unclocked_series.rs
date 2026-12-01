@@ -3,6 +3,8 @@
 use trading_data_dag::{Cell, DepReads, Env, Scans, Slots, Vars, Witness, slice_nudge};
 use trading_data_macros::{graph, node};
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [f64];
@@ -36,5 +38,3 @@ graph! { //~ ERROR: is `#[node(clocked)]` and its leading dep has no clock
 	out GOut;
 	outputs { smooth: Smooth }
 }
-
-fn main() {}

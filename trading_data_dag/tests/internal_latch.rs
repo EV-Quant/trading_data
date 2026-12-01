@@ -9,6 +9,16 @@
 
 use trading_data_dag::{Armed, Blind, Bump, Cell, DepOuts, Episode, Episodic, Flat, Gate, Gating, Glance, Runs, TriggerOut, graph, node, slice_nudge, value_nudge};
 
+const PULSE: &[Pulse] = &[Pulse];
+
+const IDLE: &[Pulse] = &[];
+/// Three feed elements in one tick, so a single batch carries the whole episode tail:
+/// `[Done, None, None]`.
+const WIDE: &[Pulse] = &[Pulse, Pulse, Pulse];
+const OPEN: &[bool] = &[true];
+const SHUT: &[bool] = &[false];
+/// No switch this tick: the gate keeps whatever it was set to.
+const HOLD: &[bool] = &[];
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pulse;
 impl Flat for Pulse {
@@ -251,16 +261,6 @@ fn tick(g: &mut G, trig: &[Pulse], feed: &[Pulse], sw: &[bool]) -> Snap {
 		beat: *o.beat,
 	}
 }
-
-const PULSE: &[Pulse] = &[Pulse];
-const IDLE: &[Pulse] = &[];
-/// Three feed elements in one tick, so a single batch carries the whole episode tail:
-/// `[Done, None, None]`.
-const WIDE: &[Pulse] = &[Pulse, Pulse, Pulse];
-const OPEN: &[bool] = &[true];
-const SHUT: &[bool] = &[false];
-/// No switch this tick: the gate keeps whatever it was set to.
-const HOLD: &[bool] = &[];
 
 #[test]
 fn arm_from_a_node_hold_through_a_dark_arm_cut_from_within() {

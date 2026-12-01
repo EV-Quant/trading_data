@@ -23,6 +23,9 @@ use trading_data::{
 };
 use v_utils::TF_1MIN;
 
+/// How many elements [`Warmup`] is cold for.
+pub const WARM: usize = 3;
+
 /// One unit of `v` is one second of `ts`, so a generated trace's numbers double as its timeline.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tick {
@@ -168,9 +171,6 @@ impl Runs for Bucket {
 	}
 }
 slice_nudge!(Bucket, f64);
-
-/// How many elements [`Warmup`] is cold for.
-pub const WARM: usize = 3;
 
 /// A fold with a warm-up: absent for exactly its first [`WARM`] elements, a number from there on.
 /// Rate-preserving, so that is a claim about *which* elements rather than about how many there are —

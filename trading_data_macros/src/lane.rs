@@ -11,6 +11,111 @@ use syn::{Data, DeriveInput, Fields, Ident, LitInt, LitStr, Path};
 
 use crate::diag::{Diag, Result};
 
+pub fn lane(input: TokenStream) -> Result<TokenStream> {
+	let d: DeriveInput = syn::parse2(input)?;
+	let Lane {
+		ty,
+		builders,
+		per_row_min,
+		prec,
+		cols,
+	} = parse(&d)?;
+
+	let fields = cols.iter().map(|c| {
+		let (f, b) = (&c.col, format_ident!("{}Builder", c.arrow));
+		quote!(#f: arrow::array::#b)
+	});
+	let inits = cols.iter().map(|c| {
+		let (f, b) = (&c.col, format_ident!("{}Builder", c.arrow));
+		quote!(#f: arrow::array::#b::with_capacity(rows))
+	});
+	let schema_fields = cols.iter().map(|c| {
+		let (n, a, null) = (&c.name, &c.arrow, c.nullable);
+		quote!(Field::new(#n, DataType::#a, #null))
+	});
+	let appends = cols.iter().map(|c| {
+		let (f, b) = (&c.field, &c.col);
+		match (c.nullable, &c.enc) {
+			(true, Some(e)) => quote!(b.#b.append_option(self.#f.map(#e))),
+			(true, None) => quote!(b.#b.append_option(self.#f)),
+			(false, Some(e)) => quote!(b.#b.append_value(#e(self.#f))),
+			(false, None) => quote!(b.#b.append_value(self.#f)),
+		}
+	});
+	let finishes = cols.iter().map(|c| {
+		let f = &c.col;
+		quote!(Arc::new(b.#f.finish()) as ArrayRef)
+	});
+	let reads = cols.iter().map(|c| {
+		let (f, n, a) = (&c.field, &c.name, format_ident!("{}Array", c.arrow));
+		quote!(let #f = col::<#a>(batch, #n);)
+	});
+	let takes = cols.iter().map(|c| {
+		let f = &c.field;
+		let one = match &c.dec {
+			Some(d) => quote!(#d(#f.value(i))),
+			None => quote!(#f.value(i)),
+		};
+		match c.nullable {
+			true => quote!(#f: (!#f.is_null(i)).then(|| #one)),
+			false => quote!(#f: #one),
+		}
+	});
+
+	// The precision is the file's, not the row's: written once into the metadata, so every row of a
+	// lane owes the same one, and read back from there rather than from a column.
+	let (meta_ty, schema_meta, pairs) = match prec {
+		true => (quote!(PrecisionPriceQty), quote!(meta), quote!(&prec_pairs(meta))),
+		false => (quote!(()), quote!(_meta), quote!(&[])),
+	};
+	let (sig_arg, sig) = match prec {
+		true => (quote!(schema), quote!(prec_sig(schema))),
+		false => (quote!(_schema), quote!(None)),
+	};
+
+	Ok(quote! {
+		pub struct #builders {
+			#(#fields,)*
+		}
+
+		impl sealed::Sealed for #ty {
+			type Builders = #builders;
+			type Meta = #meta_ty;
+
+			const PER_ROW_MIN: usize = #per_row_min;
+
+			fn builders(rows: usize) -> #builders {
+				#builders { #(#inits,)* }
+			}
+
+			fn schema(#schema_meta: #meta_ty) -> SchemaRef {
+				schema_with(vec![#(#schema_fields,)*], #pairs)
+			}
+
+			fn append(&self, b: &mut #builders, _meta: #meta_ty) {
+				#(#appends;)*
+			}
+
+			fn finish(b: &mut #builders) -> Vec<ArrayRef> {
+				vec![#(#finishes,)*]
+			}
+
+			fn decode(batch: &RecordBatch, _file_schema: &Schema) -> Vec<Self> {
+				#(#reads)*
+				(0..batch.num_rows()).map(|i| #ty { #(#takes,)* }).collect()
+			}
+
+			fn file_sig(#sig_arg: &Schema) -> Option<FileSig> {
+				#sig
+			}
+
+			fn approx_bytes(&self) -> usize {
+				#per_row_min
+			}
+		}
+	})
+}
+
 struct Col {
 	field: Ident,
 	name: String,
@@ -146,110 +251,5 @@ fn parse(d: &DeriveInput) -> Result<Lane> {
 		per_row_min,
 		prec,
 		cols,
-	})
-}
-
-pub fn lane(input: TokenStream) -> Result<TokenStream> {
-	let d: DeriveInput = syn::parse2(input)?;
-	let Lane {
-		ty,
-		builders,
-		per_row_min,
-		prec,
-		cols,
-	} = parse(&d)?;
-
-	let fields = cols.iter().map(|c| {
-		let (f, b) = (&c.col, format_ident!("{}Builder", c.arrow));
-		quote!(#f: arrow::array::#b)
-	});
-	let inits = cols.iter().map(|c| {
-		let (f, b) = (&c.col, format_ident!("{}Builder", c.arrow));
-		quote!(#f: arrow::array::#b::with_capacity(rows))
-	});
-	let schema_fields = cols.iter().map(|c| {
-		let (n, a, null) = (&c.name, &c.arrow, c.nullable);
-		quote!(Field::new(#n, DataType::#a, #null))
-	});
-	let appends = cols.iter().map(|c| {
-		let (f, b) = (&c.field, &c.col);
-		match (c.nullable, &c.enc) {
-			(true, Some(e)) => quote!(b.#b.append_option(self.#f.map(#e))),
-			(true, None) => quote!(b.#b.append_option(self.#f)),
-			(false, Some(e)) => quote!(b.#b.append_value(#e(self.#f))),
-			(false, None) => quote!(b.#b.append_value(self.#f)),
-		}
-	});
-	let finishes = cols.iter().map(|c| {
-		let f = &c.col;
-		quote!(Arc::new(b.#f.finish()) as ArrayRef)
-	});
-	let reads = cols.iter().map(|c| {
-		let (f, n, a) = (&c.field, &c.name, format_ident!("{}Array", c.arrow));
-		quote!(let #f = col::<#a>(batch, #n);)
-	});
-	let takes = cols.iter().map(|c| {
-		let f = &c.field;
-		let one = match &c.dec {
-			Some(d) => quote!(#d(#f.value(i))),
-			None => quote!(#f.value(i)),
-		};
-		match c.nullable {
-			true => quote!(#f: (!#f.is_null(i)).then(|| #one)),
-			false => quote!(#f: #one),
-		}
-	});
-
-	// The precision is the file's, not the row's: written once into the metadata, so every row of a
-	// lane owes the same one, and read back from there rather than from a column.
-	let (meta_ty, schema_meta, pairs) = match prec {
-		true => (quote!(PrecisionPriceQty), quote!(meta), quote!(&prec_pairs(meta))),
-		false => (quote!(()), quote!(_meta), quote!(&[])),
-	};
-	let (sig_arg, sig) = match prec {
-		true => (quote!(schema), quote!(prec_sig(schema))),
-		false => (quote!(_schema), quote!(None)),
-	};
-
-	Ok(quote! {
-		pub struct #builders {
-			#(#fields,)*
-		}
-
-		impl sealed::Sealed for #ty {
-			type Builders = #builders;
-			type Meta = #meta_ty;
-
-			const PER_ROW_MIN: usize = #per_row_min;
-
-			fn builders(rows: usize) -> #builders {
-				#builders { #(#inits,)* }
-			}
-
-			fn schema(#schema_meta: #meta_ty) -> SchemaRef {
-				schema_with(vec![#(#schema_fields,)*], #pairs)
-			}
-
-			fn append(&self, b: &mut #builders, _meta: #meta_ty) {
-				#(#appends;)*
-			}
-
-			fn finish(b: &mut #builders) -> Vec<ArrayRef> {
-				vec![#(#finishes,)*]
-			}
-
-			fn decode(batch: &RecordBatch, _file_schema: &Schema) -> Vec<Self> {
-				#(#reads)*
-				(0..batch.num_rows()).map(|i| #ty { #(#takes,)* }).collect()
-			}
-
-			fn file_sig(#sig_arg: &Schema) -> Option<FileSig> {
-				#sig
-			}
-
-			fn approx_bytes(&self) -> usize {
-				#per_row_min
-			}
-		}
 	})
 }

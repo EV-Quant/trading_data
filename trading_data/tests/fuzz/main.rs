@@ -35,6 +35,7 @@ mod rewind;
 mod schedule;
 mod weaver;
 
+use std::path::Path;
 use v_utils::fuzz::{Frng, Suite, Target};
 
 const TARGETS: &[Target] = &[
@@ -105,7 +106,7 @@ fn fuzz() {
 		panic!("FUZZ_FILM={out} draws the `Census`, which is the facade's `bench` tier: `cargo t -p trading_data --features bench --test fuzz`");
 		#[cfg(feature = "bench")]
 		{
-			film::film(std::path::Path::new(&out));
+			film::film(Path::new(&out));
 			return;
 		}
 	}

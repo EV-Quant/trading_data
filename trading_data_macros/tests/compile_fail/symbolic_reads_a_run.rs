@@ -6,6 +6,11 @@
 use trading_data_dag::{Cell, Cons, Expr, Nil, Symbolic, Vars, constant, slice_nudge, step, value_nudge};
 use trading_data_macros::node;
 
+fn main() {
+	let f = Cons::<Src, Nil> { out: &[], tail: Nil };
+	step(f, &mut Blend);
+}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [f64];
@@ -25,9 +30,4 @@ impl Symbolic for Blend {
 	fn body(&self, v: Vars) -> impl Expr {
 		v.get::<0>() * constant(2.0)
 	}
-}
-
-fn main() {
-	let f = Cons::<Src, Nil> { out: &[], tail: Nil };
-	step(f, &mut Blend);
 }

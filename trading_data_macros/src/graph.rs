@@ -23,6 +23,79 @@ mod kw {
 	syn::custom_keyword!(outputs);
 }
 
+/// Where the invoking crate reaches the dag: either it depends on `trading_data_dag` outright, or on
+/// the facade, which re-exports it. Resolved here because `graph!` is the one entry point — from here
+/// it rides in the driver state, which a `macro_rules!` shim can pass back but not re-derive.
+/// `#[node]` asks separately, since the `impl Node` it writes names the dag at the declaration site.
+pub fn dag_path() -> Result<TokenStream> {
+	let reach = |name: &str, item: TokenStream| match crate_name(name) {
+		Ok(FoundCrate::Itself) => Some(quote!(crate #item)),
+		Ok(FoundCrate::Name(n)) => {
+			let n = Ident::new(&n, Span::call_site());
+			Some(quote!(::#n #item))
+		}
+		Err(_) => None,
+	};
+	reach("trading_data_dag", quote!()).or_else(|| reach("trading_data", quote!(::__dag))).ok_or_else(|| {
+		Diag::new(Span::call_site(), "this expands to dag paths, and the crate reaches no dag")
+			.help("add `trading_data` to this crate's `[dependencies]` — it re-exports the engine")
+			.note("`trading_data_dag` on its own also answers, for a crate that is building the engine rather than using it")
+	})
+}
+
+pub fn graph(input: TokenStream) -> Result<TokenStream> {
+	let def: GraphDef = syn::parse2(input)?;
+	let dag = dag_path()?;
+
+	let queue: Vec<Dep> = def
+		.named
+		.iter()
+		.map(|n| {
+			Ok(Dep {
+				shim: ty::shim_path(&n.ty, "__td_node_")?,
+				ty: n.ty.to_token_stream(),
+			})
+		})
+		.collect::<Result<_>>()?;
+
+	let st = State {
+		cfg: Cfg {
+			dag: dag.clone(),
+			vis: def.vis.to_token_stream(),
+			graph: def.graph,
+			batches: def.batches,
+			out: def.out,
+			roots: def
+				.roots
+				.into_iter()
+				.map(|r| Root {
+					field: r.field,
+					ty: r.ty.to_token_stream(),
+					event: r.event.to_token_stream(),
+				})
+				.collect(),
+			named: def
+				.named
+				.into_iter()
+				.map(|n| Named {
+					field: n.field,
+					ty: n.ty.to_token_stream(),
+				})
+				.collect(),
+		},
+		awaiting: Awaiting::Nothing,
+		known: Vec::new(),
+		stack: Vec::new(),
+		order: Vec::new(),
+		bufs: Vec::new(),
+		samples: Vec::new(),
+		aliases: Vec::new(),
+		queue,
+	};
+
+	Ok(quote! { #dag::__graph_resolve! { @state #st } })
+}
+
 /// `field: Ty [Event]` — a root cell and the event type its slice carries.
 struct RootDef {
 	field: Ident,
@@ -108,77 +181,4 @@ impl Parse for GraphDef {
 			named,
 		})
 	}
-}
-
-/// Where the invoking crate reaches the dag: either it depends on `trading_data_dag` outright, or on
-/// the facade, which re-exports it. Resolved here because `graph!` is the one entry point — from here
-/// it rides in the driver state, which a `macro_rules!` shim can pass back but not re-derive.
-/// `#[node]` asks separately, since the `impl Node` it writes names the dag at the declaration site.
-pub fn dag_path() -> Result<TokenStream> {
-	let reach = |name: &str, item: TokenStream| match crate_name(name) {
-		Ok(FoundCrate::Itself) => Some(quote!(crate #item)),
-		Ok(FoundCrate::Name(n)) => {
-			let n = Ident::new(&n, Span::call_site());
-			Some(quote!(::#n #item))
-		}
-		Err(_) => None,
-	};
-	reach("trading_data_dag", quote!()).or_else(|| reach("trading_data", quote!(::__dag))).ok_or_else(|| {
-		Diag::new(Span::call_site(), "this expands to dag paths, and the crate reaches no dag")
-			.help("add `trading_data` to this crate's `[dependencies]` — it re-exports the engine")
-			.note("`trading_data_dag` on its own also answers, for a crate that is building the engine rather than using it")
-	})
-}
-
-pub fn graph(input: TokenStream) -> Result<TokenStream> {
-	let def: GraphDef = syn::parse2(input)?;
-	let dag = dag_path()?;
-
-	let queue: Vec<Dep> = def
-		.named
-		.iter()
-		.map(|n| {
-			Ok(Dep {
-				shim: ty::shim_path(&n.ty, "__td_node_")?,
-				ty: n.ty.to_token_stream(),
-			})
-		})
-		.collect::<Result<_>>()?;
-
-	let st = State {
-		cfg: Cfg {
-			dag: dag.clone(),
-			vis: def.vis.to_token_stream(),
-			graph: def.graph,
-			batches: def.batches,
-			out: def.out,
-			roots: def
-				.roots
-				.into_iter()
-				.map(|r| Root {
-					field: r.field,
-					ty: r.ty.to_token_stream(),
-					event: r.event.to_token_stream(),
-				})
-				.collect(),
-			named: def
-				.named
-				.into_iter()
-				.map(|n| Named {
-					field: n.field,
-					ty: n.ty.to_token_stream(),
-				})
-				.collect(),
-		},
-		awaiting: Awaiting::Nothing,
-		known: Vec::new(),
-		stack: Vec::new(),
-		order: Vec::new(),
-		bufs: Vec::new(),
-		samples: Vec::new(),
-		aliases: Vec::new(),
-		queue,
-	};
-
-	Ok(quote! { #dag::__graph_resolve! { @state #st } })
 }

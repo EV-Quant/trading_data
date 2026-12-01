@@ -4,6 +4,8 @@ use trading_data_dag::{Cell, DepReads, Env, Scans, Slots, Vars, Witness, slice_n
 use trading_data_macros::{graph, node};
 use v_utils::Timeframe;
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [f64];
@@ -41,5 +43,3 @@ graph! { //~ ERROR: declares a `Cell::CLOCK` on a `Scans`/`Folds`/`Closes`
 	out GOut;
 	outputs { double: Double }
 }
-
-fn main() {}

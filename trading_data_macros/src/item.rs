@@ -13,6 +13,85 @@ use crate::{
 	graph::dag_path,
 };
 
+pub fn item(input: TokenStream) -> Result<TokenStream> {
+	let d: DeriveInput = syn::parse2(input)?;
+	let Item {
+		ty,
+		stamp,
+		stamp_ty,
+		slots,
+		carried,
+	} = parse(&d)?;
+	let dag = dag_path()?;
+
+	let n = slots.len();
+	// one `Field` per slot, so a partial reading names a field where it would otherwise number one.
+	let fields = slots.iter().enumerate().map(|(i, s)| {
+		let name = Ident::new(&s.name.to_string().to_uppercase(), s.name.span());
+		quote!(pub const #name: #dag::Field<Self> = #dag::Field::at(#i);)
+	});
+	// One absent slot is an absence channel on the whole out: `ABSENTABLE` is what a declining body
+	// publishes through, and it is per-out because that is what the kernels can check.
+	let absentable = slots.iter().any(|s| s.absent);
+	let reads = slots.iter().map(|s| &s.name);
+	let bumps = slots.iter().enumerate().map(|(i, s)| {
+		let name = &s.name;
+		match s.discrete {
+			true => quote!(#i => (self, 0.0)),
+			false => quote!(#i => (Self { #name: self.#name + h, ..self }, h)),
+		}
+	});
+
+	// `unflat` names every field or it names none: a field the slots do not carry is one the item
+	// would come back from a kernel having lost.
+	let unflat = (!carried).then(|| {
+		let fills = slots.iter().enumerate().map(|(i, s)| {
+			let name = &s.name;
+			quote!(#name: slots[#i])
+		});
+		quote! {
+			impl #dag::Unflat for #ty {
+				fn unflat(ts_ns: i64, slots: &[f64]) -> Self {
+					Self { #stamp: <#stamp_ty>::from_nanos(ts_ns), #(#fills),* }
+				}
+			}
+		}
+	});
+
+	Ok(quote! {
+		impl #ty {
+			#(#fields)*
+		}
+
+		impl #dag::Flat for #ty {
+			const ABSENTABLE: bool = #absentable;
+			const DIMS: &'static [usize] = &[#n];
+
+			fn flat(&self, out: &mut [f64]) -> bool {
+				out.copy_from_slice(&[#(self.#reads),*]);
+				true
+			}
+		}
+
+		impl #dag::Bump for #ty {
+			fn bump(self, slot: usize, h: f64) -> (Self, f64) {
+				match slot {
+					#(#bumps,)*
+					s => panic!("`{}` has {} slots, bumped {}", stringify!(#ty), #n, s),
+				}
+			}
+		}
+
+		impl #dag::Stamped for #ty {
+			fn ts_ns(&self) -> i64 {
+				self.#stamp.as_nanos()
+			}
+		}
+
+		#unflat
+	})
+}
+
 struct Slot {
 	name: Ident,
 	/// Whether this slot names something that can move at all. A `Bump` returning `h` for one that
@@ -96,84 +175,5 @@ fn parse(d: &DeriveInput) -> Result<Item> {
 		stamp_ty,
 		slots,
 		carried,
-	})
-}
-
-pub fn item(input: TokenStream) -> Result<TokenStream> {
-	let d: DeriveInput = syn::parse2(input)?;
-	let Item {
-		ty,
-		stamp,
-		stamp_ty,
-		slots,
-		carried,
-	} = parse(&d)?;
-	let dag = dag_path()?;
-
-	let n = slots.len();
-	// one `Field` per slot, so a partial reading names a field where it would otherwise number one.
-	let fields = slots.iter().enumerate().map(|(i, s)| {
-		let name = Ident::new(&s.name.to_string().to_uppercase(), s.name.span());
-		quote!(pub const #name: #dag::Field<Self> = #dag::Field::at(#i);)
-	});
-	// One absent slot is an absence channel on the whole out: `ABSENTABLE` is what a declining body
-	// publishes through, and it is per-out because that is what the kernels can check.
-	let absentable = slots.iter().any(|s| s.absent);
-	let reads = slots.iter().map(|s| &s.name);
-	let bumps = slots.iter().enumerate().map(|(i, s)| {
-		let name = &s.name;
-		match s.discrete {
-			true => quote!(#i => (self, 0.0)),
-			false => quote!(#i => (Self { #name: self.#name + h, ..self }, h)),
-		}
-	});
-
-	// `unflat` names every field or it names none: a field the slots do not carry is one the item
-	// would come back from a kernel having lost.
-	let unflat = (!carried).then(|| {
-		let fills = slots.iter().enumerate().map(|(i, s)| {
-			let name = &s.name;
-			quote!(#name: slots[#i])
-		});
-		quote! {
-			impl #dag::Unflat for #ty {
-				fn unflat(ts_ns: i64, slots: &[f64]) -> Self {
-					Self { #stamp: <#stamp_ty>::from_nanos(ts_ns), #(#fills),* }
-				}
-			}
-		}
-	});
-
-	Ok(quote! {
-		impl #ty {
-			#(#fields)*
-		}
-
-		impl #dag::Flat for #ty {
-			const ABSENTABLE: bool = #absentable;
-			const DIMS: &'static [usize] = &[#n];
-
-			fn flat(&self, out: &mut [f64]) -> bool {
-				out.copy_from_slice(&[#(self.#reads),*]);
-				true
-			}
-		}
-
-		impl #dag::Bump for #ty {
-			fn bump(self, slot: usize, h: f64) -> (Self, f64) {
-				match slot {
-					#(#bumps,)*
-					s => panic!("`{}` has {} slots, bumped {}", stringify!(#ty), #n, s),
-				}
-			}
-		}
-
-		impl #dag::Stamped for #ty {
-			fn ts_ns(&self) -> i64 {
-				self.#stamp.as_nanos()
-			}
-		}
-
-		#unflat
 	})
 }

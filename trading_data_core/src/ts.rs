@@ -13,6 +13,17 @@ use std::{
 	ops::{Add, Sub},
 };
 
+/// The weaker bound: it crossed a wire. Generic code bounds on this and accepts either shape; code
+/// that needs origin attestation takes [`Leg`] concretely and a [`Relay`] will not compile.
+pub trait Wire<F, T> {
+	fn send(&self) -> Ts<F>;
+	fn recv(&self) -> Option<Ts<T>>;
+}
+
+pub trait Timestamped {
+	fn ts(&self) -> Timestamps;
+}
+
 /// Our own process.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub struct Local;
@@ -28,6 +39,28 @@ pub struct Vendor;
 /// Wraps `i64` rather than [`jiff::Timestamp`] (16 bytes) so one type serves both the domain layer
 /// and the row layer, where per-row width drives rotation sizing.
 pub struct Ts<A>(i64, PhantomData<A>);
+impl<A> Ts<A> {
+	pub const MAX: Self = Self(i64::MAX, PhantomData);
+	pub const MIN: Self = Self(i64::MIN, PhantomData);
+
+	pub const fn from_nanos(nanos: i64) -> Self {
+		Self(nanos, PhantomData)
+	}
+
+	pub const fn as_nanos(self) -> i64 {
+		self.0
+	}
+
+	pub fn to_jiff(self) -> jiff::Timestamp {
+		jiff::Timestamp::from_nanosecond(self.0 as i128).expect("i64 nanos are always in jiff's range")
+	}
+
+	/// Round down to a multiple of `step`, measured from the epoch.
+	pub fn floor(self, step: Exact) -> Self {
+		assert!(step.0 > 0, "floor step must be positive, got {}", step.0);
+		Self(self.0 - self.0.rem_euclid(step.0), PhantomData)
+	}
+}
 
 // Hand-written, not derived: `#[derive]` on a `PhantomData<A>` struct emits spurious `A: Trait`
 // bounds that propagate into every `#[derive(Default)]` on a struct holding one.
@@ -69,29 +102,6 @@ impl<A> fmt::Debug for Ts<A> {
 			Ok(t) => write!(f, "{t}"),
 			Err(_) => write!(f, "Ts({})", self.0),
 		}
-	}
-}
-
-impl<A> Ts<A> {
-	pub const MAX: Self = Self(i64::MAX, PhantomData);
-	pub const MIN: Self = Self(i64::MIN, PhantomData);
-
-	pub const fn from_nanos(nanos: i64) -> Self {
-		Self(nanos, PhantomData)
-	}
-
-	pub const fn as_nanos(self) -> i64 {
-		self.0
-	}
-
-	pub fn to_jiff(self) -> jiff::Timestamp {
-		jiff::Timestamp::from_nanosecond(self.0 as i128).expect("i64 nanos are always in jiff's range")
-	}
-
-	/// Round down to a multiple of `step`, measured from the epoch.
-	pub fn floor(self, step: Exact) -> Self {
-		assert!(step.0 > 0, "floor step must be positive, got {}", step.0);
-		Self(self.0 - self.0.rem_euclid(step.0), PhantomData)
 	}
 }
 
@@ -231,6 +241,27 @@ pub struct Span<A> {
 	pub first: Ts<A>,
 	pub last: Ts<A>,
 }
+impl<A> Span<A> {
+	pub fn new(first: Ts<A>, last: Ts<A>) -> Self {
+		assert!(first <= last, "span runs backwards: {first:?} > {last:?}");
+		Self { first, last }
+	}
+
+	/// A single reading is the degenerate span.
+	pub fn at(t: Ts<A>) -> Self {
+		Self { first: t, last: t }
+	}
+
+	/// Grow to cover another reading of the same clock, or another window of them. Min/max on both
+	/// ends, so `first <= last` holds by construction and there is nothing left to re-assert.
+	pub fn including(self, other: impl Into<Self>) -> Self {
+		let o = other.into();
+		Self {
+			first: self.first.min(o.first),
+			last: self.last.max(o.last),
+		}
+	}
+}
 
 impl<A> Copy for Span<A> {}
 impl<A> Clone for Span<A> {
@@ -255,28 +286,6 @@ impl<A> Eq for Span<A> {}
 impl<A> fmt::Debug for Span<A> {
 	fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
 		f.debug_struct("Span").field("first", &self.first).field("last", &self.last).finish()
-	}
-}
-
-impl<A> Span<A> {
-	pub fn new(first: Ts<A>, last: Ts<A>) -> Self {
-		assert!(first <= last, "span runs backwards: {first:?} > {last:?}");
-		Self { first, last }
-	}
-
-	/// A single reading is the degenerate span.
-	pub fn at(t: Ts<A>) -> Self {
-		Self { first: t, last: t }
-	}
-
-	/// Grow to cover another reading of the same clock, or another window of them. Min/max on both
-	/// ends, so `first <= last` holds by construction and there is nothing left to re-assert.
-	pub fn including(self, other: impl Into<Self>) -> Self {
-		let o = other.into();
-		Self {
-			first: self.first.min(o.first),
-			last: self.last.max(o.last),
-		}
 	}
 }
 
@@ -365,13 +374,6 @@ pub struct RoundTrip {
 	pub back: External,
 }
 
-/// The weaker bound: it crossed a wire. Generic code bounds on this and accepts either shape; code
-/// that needs origin attestation takes [`Leg`] concretely and a [`Relay`] will not compile.
-pub trait Wire<F, T> {
-	fn send(&self) -> Ts<F>;
-	fn recv(&self) -> Option<Ts<T>>;
-}
-
 impl<F, T> Wire<F, T> for Relay<F, T> {
 	fn send(&self) -> Ts<F> {
 		self.send
@@ -408,10 +410,6 @@ pub enum Timestamps {
 	Origin(Ts<Local>),
 	// Simplified accounting: for large Accumulator primitives, which are too long to care for minute deltas, - so we just persist the last origin action on it. Example: Klines.
 	Simple(Ts<Venue>),
-}
-
-pub trait Timestamped {
-	fn ts(&self) -> Timestamps;
 }
 
 /// How far a remote clock runs ahead of ours, and how well we know it.
@@ -484,7 +482,8 @@ mod tests {
 		let f = t.floor(minute);
 		assert_eq!(f.as_nanos(), 120_000_000_000);
 		assert_eq!(f.floor(minute), f);
-		assert!(f <= t && t - f < minute);
+		assert!(f <= t);
+		assert!(t - f < minute);
 	}
 
 	#[test]
@@ -505,6 +504,7 @@ mod tests {
 		};
 		let o = offset(&rt);
 		let b = to_local(Ts::<Venue>::from_nanos(skew), o);
-		assert!(b.lo <= 0 && 0 <= b.hi, "true local time 0 must lie in {b:?}");
+		assert!(b.lo <= 0, "true local time 0 must lie in {b:?}");
+		assert!(0 <= b.hi, "true local time 0 must lie in {b:?}");
 	}
 }

@@ -14,22 +14,6 @@ use crate::{
 	state::{NodeInfo, State},
 };
 
-fn pin(p: Pin) -> TokenStream {
-	match p {
-		Pin::None => quote!(None),
-		Pin::Fold => quote!(Fold),
-		Pin::Retention => quote!(Retention),
-		Pin::Latch => quote!(Latch),
-		Pin::Gate => quote!(Gate),
-		Pin::Flow => quote!(Flow),
-		Pin::Output => quote!(Output),
-	}
-}
-
-fn indices(xs: &[usize]) -> impl Iterator<Item = Literal> + '_ {
-	xs.iter().copied().map(Literal::usize_unsuffixed)
-}
-
 /// `node_tys` is `emit`'s, not this file's: a retention's type is the join of every read taken of it,
 /// and computing that a second time is exactly the drift the shape exists to rule out.
 pub fn shape_const(st: &State, d: &Demand, node_tys: &[TokenStream]) -> TokenStream {
@@ -127,4 +111,20 @@ pub fn shape_const(st: &State, d: &Demand, node_tys: &[TokenStream]) -> TokenStr
 			nodes: &[#(#root_nodes,)* #(#stepped,)*],
 		}
 	}
+}
+
+fn pin(p: Pin) -> TokenStream {
+	match p {
+		Pin::None => quote!(None),
+		Pin::Fold => quote!(Fold),
+		Pin::Retention => quote!(Retention),
+		Pin::Latch => quote!(Latch),
+		Pin::Gate => quote!(Gate),
+		Pin::Flow => quote!(Flow),
+		Pin::Output => quote!(Output),
+	}
+}
+
+fn indices(xs: &[usize]) -> impl Iterator<Item = Literal> + '_ {
+	xs.iter().copied().map(Literal::usize_unsuffixed)
 }

@@ -16,6 +16,8 @@ pub type UnixNanos = i64;
 /// Every signature is two `i8`s as `{}/{}`, so `"-128/-128"` (9 bytes) is the worst case.
 pub(crate) type FileSig = arrayvec::ArrayString<16>;
 
+use sealed::Sealed;
+
 /// A lane's row type. Sealed: the set of lanes is this crate's contract with the disk.
 pub trait Row: sealed::Sealed {
 	/// Rotation default for this lane.
@@ -80,6 +82,30 @@ pub struct Mc {
 	#[col(u32, null)]
 	pub rank: Option<u32>,
 }
+
+pub struct BookDeltaBuilders {
+	ts_venue_exec: arrow::array::Int64Builder,
+	ts_local_recv: arrow::array::Int64Builder,
+	monotonic_seq: arrow::array::UInt64Builder,
+	kind: arrow::array::UInt8Builder,
+	side: arrow::array::UInt8Builder,
+	price_raw: arrow::array::Int32Builder,
+	qty_raw: arrow::array::UInt32Builder,
+}
+
+pub struct BookSnapshotBuilders {
+	ts_venue_exec: arrow::array::Int64Builder,
+	ts_local_recv: arrow::array::Int64Builder,
+	monotonic_seq: arrow::array::UInt64Builder,
+	bid_prices: arrow::array::ListBuilder<arrow::array::Int32Builder>,
+	bid_qtys: arrow::array::ListBuilder<arrow::array::UInt32Builder>,
+	ask_prices: arrow::array::ListBuilder<arrow::array::Int32Builder>,
+	ask_qtys: arrow::array::ListBuilder<arrow::array::UInt32Builder>,
+}
+
+pub struct OiRoot;
+
+pub struct McRoot;
 
 /// Raw-keyed book snapshot; internal to the Book persistence model.
 #[derive(Clone, Debug)]
@@ -182,7 +208,6 @@ pub(crate) mod sealed {
 		fn approx_bytes(&self) -> usize;
 	}
 }
-use sealed::Sealed;
 
 // storage encoding: 0 = Buy/bid, 1 = Sell/ask
 fn side_u8(s: Side) -> u8 {
@@ -296,16 +321,6 @@ impl TradeBuilders {
 	}
 }
 
-pub struct BookDeltaBuilders {
-	ts_venue_exec: arrow::array::Int64Builder,
-	ts_local_recv: arrow::array::Int64Builder,
-	monotonic_seq: arrow::array::UInt64Builder,
-	kind: arrow::array::UInt8Builder,
-	side: arrow::array::UInt8Builder,
-	price_raw: arrow::array::Int32Builder,
-	qty_raw: arrow::array::UInt32Builder,
-}
-
 impl Sealed for BookDelta {
 	type Builders = BookDeltaBuilders;
 	type Meta = PrecisionPriceQty;
@@ -389,16 +404,6 @@ impl Sealed for BookDelta {
 	fn approx_bytes(&self) -> usize {
 		40
 	}
-}
-
-pub struct BookSnapshotBuilders {
-	ts_venue_exec: arrow::array::Int64Builder,
-	ts_local_recv: arrow::array::Int64Builder,
-	monotonic_seq: arrow::array::UInt64Builder,
-	bid_prices: arrow::array::ListBuilder<arrow::array::Int32Builder>,
-	bid_qtys: arrow::array::ListBuilder<arrow::array::UInt32Builder>,
-	ask_prices: arrow::array::ListBuilder<arrow::array::Int32Builder>,
-	ask_qtys: arrow::array::ListBuilder<arrow::array::UInt32Builder>,
 }
 
 impl Sealed for BookSnapshot {
@@ -573,14 +578,10 @@ impl Stamped for Mc {
 		self.ts_local_exec.as_nanos()
 	}
 }
-
-pub struct OiRoot;
 impl Cell for OiRoot {
 	type Out<'t> = &'t [Oi];
 }
 slice_nudge!(OiRoot, Oi);
-
-pub struct McRoot;
 impl Cell for McRoot {
 	type Out<'t> = &'t [Mc];
 

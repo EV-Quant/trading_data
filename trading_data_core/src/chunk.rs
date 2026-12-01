@@ -43,25 +43,6 @@ pub struct BookChunk {
 	prev_seq: Option<Range<u64>>,
 	prev_contiguous: bool,
 }
-
-impl Default for BookChunk {
-	fn default() -> Self {
-		Self {
-			base: i64::MIN,
-			bids: Vec::new(),
-			asks: Vec::new(),
-			seq: None,
-			contiguous: true,
-			span: Span::default(),
-			fresh: Vec::new(),
-			prev_bids: Vec::new(),
-			prev_asks: Vec::new(),
-			prev_seq: None,
-			prev_contiguous: true,
-		}
-	}
-}
-
 impl BookChunk {
 	/// This tick's rows — the incremental path, for a book that never went dark.
 	pub fn fresh(&self) -> &[BookDelta] {
@@ -139,6 +120,24 @@ impl BookChunk {
 				Some(d.monotonic_seq..d.monotonic_seq)
 			}
 		};
+	}
+}
+
+impl Default for BookChunk {
+	fn default() -> Self {
+		Self {
+			base: i64::MIN,
+			bids: Vec::new(),
+			asks: Vec::new(),
+			seq: None,
+			contiguous: true,
+			span: Span::default(),
+			fresh: Vec::new(),
+			prev_bids: Vec::new(),
+			prev_asks: Vec::new(),
+			prev_seq: None,
+			prev_contiguous: true,
+		}
 	}
 }
 

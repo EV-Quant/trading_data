@@ -229,5 +229,5 @@ fn a_type_a_client_must_spell_is_exported() {
 /// compile — which is the whole point of having pinned it.
 #[test]
 fn the_facade_exports_exactly_this() {
-	insta::assert_snapshot!(exports().iter().map(|(c, n)| format!("{c}::{n}")).collect::<Vec<_>>().join("\n"));
+	insta::assert_snapshot!(exports().iter().map(|(c, n)| format!("{c}::{n}")).collect::<Vec<_>>().join("\n"), @"");
 }

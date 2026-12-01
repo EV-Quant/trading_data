@@ -11,6 +11,38 @@ use crate::{
 	ty::{self, Wrap},
 };
 
+pub fn resolve(input: TokenStream) -> Result<TokenStream> {
+	let mut r = Reader::new(input);
+	let answer = read_answer(&mut r);
+	r.at("state");
+	let mut st = State::parse(&mut r);
+	accept(&mut st, answer)?;
+
+	loop {
+		if let Some((key, i)) = st.stack.last().cloned() {
+			let deps = st.known.iter().find(|n| n.key == key).expect("a stacked node is known").deps.clone();
+			let Some(dep) = deps.get(i).cloned() else {
+				st.stack.pop();
+				st.order.push(key);
+				continue;
+			};
+			st.stack.last_mut().expect("just read").1 += 1;
+			match visit(&mut st, dep)? {
+				Some(call) => return Ok(call),
+				None => continue,
+			}
+		}
+		if !st.queue.is_empty() {
+			let dep = st.queue.remove(0);
+			match visit(&mut st, dep)? {
+				Some(call) => return Ok(call),
+				None => continue,
+			}
+		}
+		return emit(st);
+	}
+}
+
 enum Answer {
 	Node {
 		emit: bool,
@@ -254,38 +286,6 @@ fn visit(st: &mut State, dep: Dep) -> Result<Option<TokenStream>> {
 
 	st.awaiting = Awaiting::Node(key, cell.to_token_stream());
 	Ok(Some(ask(st, &dep.shim, &cell)))
-}
-
-pub fn resolve(input: TokenStream) -> Result<TokenStream> {
-	let mut r = Reader::new(input);
-	let answer = read_answer(&mut r);
-	r.at("state");
-	let mut st = State::parse(&mut r);
-	accept(&mut st, answer)?;
-
-	loop {
-		if let Some((key, i)) = st.stack.last().cloned() {
-			let deps = st.known.iter().find(|n| n.key == key).expect("a stacked node is known").deps.clone();
-			let Some(dep) = deps.get(i).cloned() else {
-				st.stack.pop();
-				st.order.push(key);
-				continue;
-			};
-			st.stack.last_mut().expect("just read").1 += 1;
-			match visit(&mut st, dep)? {
-				Some(call) => return Ok(call),
-				None => continue,
-			}
-		}
-		if !st.queue.is_empty() {
-			let dep = st.queue.remove(0);
-			match visit(&mut st, dep)? {
-				Some(call) => return Ok(call),
-				None => continue,
-			}
-		}
-		return emit(st);
-	}
 }
 
 /// A private field name that still reads as the node it holds — the error messages are written in

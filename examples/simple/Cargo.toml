@@ -27,7 +27,7 @@ exec_viz.workspace = true
 flate2 = { workspace = true, features = ["zlib-rs"] }
 jiff.workspace = true
 tokio.workspace = true
-trading_data = { workspace = true }
+trading_data.workspace = true
 ureq.workspace = true
 v_utils.workspace = true
 

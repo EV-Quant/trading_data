@@ -109,16 +109,6 @@ impl Catalog {
 	}
 }
 
-/// Returns the file-level schema alongside a reader over its batches: per-batch schemas drop the
-/// key-value metadata (precisions) that decode needs. The reader is where the decompression
-/// happens, so a caller that wants only the schema pays for none of it — and one that wants the
-/// rows holds a batch at a time rather than the whole file inflated.
-pub(crate) fn open(path: &Path) -> Result<(SchemaRef, ParquetRecordBatchReader), CatalogError> {
-	let builder = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(path)?)?;
-	let schema = builder.schema().clone();
-	Ok((schema, builder.build()?))
-}
-
 #[derive(Debug, Error)]
 pub enum CatalogError {
 	#[error("io: {0}")]
@@ -131,6 +121,16 @@ pub enum CatalogError {
 	OverlappingInterval { existing: (UnixNanos, UnixNanos), new: (UnixNanos, UnixNanos) },
 	#[error("malformed filename: {0}")]
 	BadFilename(String),
+}
+
+/// Returns the file-level schema alongside a reader over its batches: per-batch schemas drop the
+/// key-value metadata (precisions) that decode needs. The reader is where the decompression
+/// happens, so a caller that wants only the schema pays for none of it — and one that wants the
+/// rows holds a batch at a time rather than the whole file inflated.
+pub(crate) fn open(path: &Path) -> Result<(SchemaRef, ParquetRecordBatchReader), CatalogError> {
+	let builder = ParquetRecordBatchReaderBuilder::try_new(fs::File::open(path)?)?;
+	let schema = builder.schema().clone();
+	Ok((schema, builder.build()?))
 }
 
 /// Dir routing only; the row type carries everything else.

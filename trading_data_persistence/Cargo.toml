@@ -27,7 +27,7 @@ v_utils.workspace = true
 
 [dev-dependencies]
 iai-callgrind.workspace = true
-tempfile = { workspace = true }
+tempfile.workspace = true
 
 [[bench]]
 name = "write_throughput"

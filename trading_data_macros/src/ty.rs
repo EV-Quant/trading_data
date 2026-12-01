@@ -57,16 +57,6 @@ pub fn unwrap_dep(ty: &Type) -> Result<(Type, Wrap)> {
 	})
 }
 
-/// The braces a const argument needs when it is written as an expression, and does not need when it
-/// is written as a path: `Bars<{ TF_1MIN }>` and `Bars<TF_1MIN>` are one cell either way.
-fn unbrace(ts: TokenStream) -> TokenStream {
-	let mut it = ts.clone().into_iter();
-	match (it.next(), it.next()) {
-		(Some(TokenTree::Group(g)), None) if g.delimiter() == Delimiter::Brace => unbrace(g.stream()),
-		_ => ts,
-	}
-}
-
 /// What a node is deduped on: the last path segment and its arguments, recursively. Path-insensitive
 /// because one cell is reached under whatever spelling each consumer happened to import — and two
 /// spellings of one type must land on one field, or the frame carries it twice.
@@ -105,12 +95,6 @@ pub fn type_args(ty: &Type) -> Vec<GenericArgument> {
 	let Some(seg) = p.path.segments.last() else { return Vec::new() };
 	let PathArguments::AngleBracketed(a) = &seg.arguments else { return Vec::new() };
 	a.args.iter().filter(|g| !matches!(g, GenericArgument::Lifetime(_))).cloned().collect()
-}
-
-/// The `$crate` token, which only a `macro_rules!` body may carry — spelled by hand because
-/// `Ident::new` refuses it.
-fn dollar_crate() -> TokenStream {
-	TokenStream::from_iter([TokenTree::Punct(Punct::new('$', Spacing::Alone)), TokenTree::Ident(Ident::new("crate", Span::call_site()))])
 }
 
 /// Where the `macro_rules!` answering for `ty` lives. A shim is written by a macro, and rust#52234
@@ -180,4 +164,20 @@ pub fn flatten(ts: TokenStream) -> TokenStream {
 			other => vec![other],
 		})
 		.collect()
+}
+
+/// The braces a const argument needs when it is written as an expression, and does not need when it
+/// is written as a path: `Bars<{ TF_1MIN }>` and `Bars<TF_1MIN>` are one cell either way.
+fn unbrace(ts: TokenStream) -> TokenStream {
+	let mut it = ts.clone().into_iter();
+	match (it.next(), it.next()) {
+		(Some(TokenTree::Group(g)), None) if g.delimiter() == Delimiter::Brace => unbrace(g.stream()),
+		_ => ts,
+	}
+}
+
+/// The `$crate` token, which only a `macro_rules!` body may carry — spelled by hand because
+/// `Ident::new` refuses it.
+fn dollar_crate() -> TokenStream {
+	TokenStream::from_iter([TokenTree::Punct(Punct::new('$', Spacing::Alone)), TokenTree::Ident(Ident::new("crate", Span::call_site()))])
 }

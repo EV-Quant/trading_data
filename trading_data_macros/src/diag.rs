@@ -12,11 +12,6 @@ use quote::ToTokens;
 
 pub type Result<T> = core::result::Result<T, Diag>;
 
-enum Sub {
-	Help(String),
-	Note(String),
-}
-
 pub struct Diag {
 	err: syn::Error,
 	/// Every token the headline underlines, joined in [`Diag::emit`]. `syn::Error` surrenders only the
@@ -25,14 +20,6 @@ pub struct Diag {
 	under: Vec<Span>,
 	subs: Vec<Sub>,
 }
-
-impl From<syn::Error> for Diag {
-	fn from(err: syn::Error) -> Self {
-		let under = vec![err.span()];
-		Diag { err, under, subs: Vec::new() }
-	}
-}
-
 impl Diag {
 	pub fn new(span: Span, msg: impl Display) -> Self {
 		syn::Error::new(span, msg).into()
@@ -88,5 +75,17 @@ impl Diag {
 			proc_macro::Diagnostic::spanned(e.span().unwrap(), proc_macro::Level::Error, e.to_string()).emit();
 		}
 		proc_macro::TokenStream::new()
+	}
+}
+
+enum Sub {
+	Help(String),
+	Note(String),
+}
+
+impl From<syn::Error> for Diag {
+	fn from(err: syn::Error) -> Self {
+		let under = vec![err.span()];
+		Diag { err, under, subs: Vec::new() }
 	}
 }

@@ -4,6 +4,8 @@
 use trading_data_dag::{Cell, DepReads, Env, Scans, Slots, Vars, Witness, slice_nudge};
 use trading_data_macros::{Item, node};
 
+fn main() {}
+
 /// The derive stamps through the field's own type, and this suite has no timestamp crate.
 #[derive(Clone, Copy, Debug)]
 struct Ns(i64);
@@ -61,5 +63,3 @@ impl Scans for Mid {
 		v.get::<0>()
 	}
 }
-
-fn main() {}

@@ -29,6 +29,11 @@ const EPOCH: i64 = 1_000_000_003;
 const DEPTH: i32 = 8;
 const MID: i32 = 10_000;
 
+/// The read clocks a replay may be asked for. `EVENT` and `ALL` are the two degenerate ends and are
+/// in the draw rather than special-cased; the finite ones straddle the stamp gaps below, so a cell
+/// holds anywhere between one message and all of them.
+const CELLS: [i64; 6] = [0, 1, 1_000, 1_000_000, 5_000_000_000, i64::MAX];
+
 pub fn symbol() -> Symbol {
 	Symbol::new("BTC-USDT".try_into().expect("static pair"), Instrument::Perp)
 }
@@ -102,11 +107,6 @@ impl Clock for StampClock {
 		}
 	}
 }
-
-/// The read clocks a replay may be asked for. `EVENT` and `ALL` are the two degenerate ends and are
-/// in the draw rather than special-cased; the finite ones straddle the stamp gaps below, so a cell
-/// holds anywhere between one message and all of them.
-const CELLS: [i64; 6] = [0, 1, 1_000, 1_000_000, 5_000_000_000, i64::MAX];
 
 pub fn session(f: &mut Frng) -> Session {
 	// Swarm testing: the mix is drawn per run rather than tuned once, so a run that is all book and a

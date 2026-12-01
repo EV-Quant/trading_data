@@ -26,6 +26,18 @@ use trading_data_dag::{Batch as _, Horizon};
 use trading_data_persistence::{BatchTrades, Book, BookChunk, BookShape, BookUpdate, Catalog, Clock, Exact, Feed, FrameKind, LaneKind, LatencyConfig, Live, Oi, ReadClock, Replay};
 use v_utils::TF_15MIN;
 
+const PREC: PrecisionPriceQty = PrecisionPriceQty {
+	price: Precision(2),
+	qty: Precision(4),
+};
+
+const LANES: &[LaneKind] = &[LaneKind::Trades, LaneKind::BookDeltas, LaneKind::BookAnchors, LaneKind::Oi];
+const CLOCK: ReadClock = ReadClock::from(Exact::from_nanos(5_000_000));
+/// Owned, comparable projection of one woven step: every lane's contents, plus what a consumer's
+/// book reads after folding it. Enough to catch any content or reconciliation drift.
+/// What a consumer reads off the folded book: epoch, level count, best bid, best ask.
+type BookRead = (u64, usize, Option<(Price, Qty)>, Option<(Price, Qty)>);
+
 /// Monotonic synthetic clock: each read advances 1ms, so live arrival stamps are strictly
 /// increasing across lanes and the recording replays deterministically.
 struct EventClock(AtomicI64);
@@ -35,21 +47,9 @@ impl Clock for EventClock {
 	}
 }
 
-const PREC: PrecisionPriceQty = PrecisionPriceQty {
-	price: Precision(2),
-	qty: Precision(4),
-};
-const LANES: &[LaneKind] = &[LaneKind::Trades, LaneKind::BookDeltas, LaneKind::BookAnchors, LaneKind::Oi];
-const CLOCK: ReadClock = ReadClock::from(Exact::from_nanos(5_000_000));
-
 fn symbol() -> Symbol {
 	Symbol::new("BTC-USDT".try_into().expect("static pair"), Instrument::Perp)
 }
-
-/// Owned, comparable projection of one woven step: every lane's contents, plus what a consumer's
-/// book reads after folding it. Enough to catch any content or reconciliation drift.
-/// What a consumer reads off the folded book: epoch, level count, best bid, best ask.
-type BookRead = (u64, usize, Option<(Price, Qty)>, Option<(Price, Qty)>);
 
 #[derive(Debug, PartialEq)]
 struct Step {
@@ -176,7 +176,8 @@ fn what_live_recorded_is_what_replay_reads_back() {
 		replay_summary.last().expect("non-empty run").book,
 		"the recorded delta lane folds to a different book"
 	);
-	assert!(final_book.0 > 0 && final_book.2.is_some(), "the folded book never synced: {final_book:?}");
+	assert!(final_book.0 > 0, "the folded book never synced: {final_book:?}");
+	assert!(final_book.2.is_some(), "the folded book never synced: {final_book:?}");
 	assert!(
 		live_summary.iter().any(|s| s.deltas.0),
 		"the gapped delta must reach the consumer as a Correction, in both streams"
@@ -258,7 +259,9 @@ fn flat(feed: &mut impl Feed) -> Vec<(u8, u64)> {
 	while let Some(l) = feed.next() {
 		out.extend(l.trades.monotonic_seq.iter().map(|&s| (b't', s)));
 		out.extend(l.oi.iter().map(|o| (b'o', o.ts_local_recv.expect("recorded").as_nanos() as u64)));
-		assert!(l.mc.is_empty() && l.anchor.is_none() && l.deltas.is_empty(), "only the trade and oi lanes are driven");
+		assert!(l.mc.is_empty(), "only the trade and oi lanes are driven");
+		assert!(l.anchor.is_none(), "only the trade and oi lanes are driven");
+		assert!(l.deltas.is_empty(), "only the trade and oi lanes are driven");
 	}
 	out
 }

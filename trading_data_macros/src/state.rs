@@ -84,22 +84,6 @@ impl Reader {
 	}
 }
 
-fn brace(ts: &TokenStream) -> TokenTree {
-	TokenTree::Group(Group::new(Delimiter::Brace, ts.clone()))
-}
-
-fn list<T>(items: &[T], f: impl Fn(&T) -> TokenStream) -> TokenTree {
-	TokenTree::Group(Group::new(Delimiter::Bracket, items.iter().map(f).collect()))
-}
-
-fn text(s: &str) -> TokenTree {
-	TokenTree::Literal(Literal::string(s))
-}
-
-fn flag(b: bool) -> TokenTree {
-	TokenTree::Ident(Ident::new(if b { "true" } else { "false" }, proc_macro2::Span::call_site()))
-}
-
 /// A root cell and the event type its slice carries.
 pub struct Root {
 	pub field: Ident,
@@ -184,7 +168,6 @@ pub struct State {
 	/// The `outputs` cells not yet seeded into the walk.
 	pub queue: Vec<Dep>,
 }
-
 impl State {
 	pub fn parse(r: &mut Reader) -> State {
 		let dag = r.brace();
@@ -305,6 +288,22 @@ impl State {
 			queue,
 		}
 	}
+}
+
+fn brace(ts: &TokenStream) -> TokenTree {
+	TokenTree::Group(Group::new(Delimiter::Brace, ts.clone()))
+}
+
+fn list<T>(items: &[T], f: impl Fn(&T) -> TokenStream) -> TokenTree {
+	TokenTree::Group(Group::new(Delimiter::Bracket, items.iter().map(f).collect()))
+}
+
+fn text(s: &str) -> TokenTree {
+	TokenTree::Literal(Literal::string(s))
+}
+
+fn flag(b: bool) -> TokenTree {
+	TokenTree::Ident(Ident::new(if b { "true" } else { "false" }, proc_macro2::Span::call_site()))
 }
 
 impl ToTokens for State {

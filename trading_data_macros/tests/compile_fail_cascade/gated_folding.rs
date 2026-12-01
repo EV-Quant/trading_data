@@ -4,6 +4,11 @@
 use trading_data_dag::{Blind, Bump, Cell, DepOuts, Elems, Flat, Folding, Gate, Gating, Glance, slice_nudge, value_nudge};
 use trading_data_macros::{graph, node};
 
+fn main() {
+	let mut g = G::default();
+	let _ = g.tick(0, Batches { src: &[Ev] });
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Ev;
 impl Flat for Ev {
@@ -75,9 +80,4 @@ graph! {
 	roots { src: Src[Ev] };
 	out GOut;
 	outputs { windowed: Windowed }
-}
-
-fn main() {
-	let mut g = G::default();
-	let _ = g.tick(0, Batches { src: &[Ev] });
 }

@@ -10,6 +10,8 @@ use trading_data_derivatives::{__td_node_EmaWindow, __td_node_Wilder, __td_node_
 use trading_data_derivatives::{EmaWindow, Length, Wilder, WilderWindow};
 use v_utils::Timeframe;
 
+const K: usize = 5;
+
 /// One sample per period, as a root of bars would publish.
 struct Xs;
 impl Cell for Xs {
@@ -35,8 +37,6 @@ impl Length for Fourteen {
 		14
 	}
 }
-
-const K: usize = 5;
 
 graph! {
 	struct G;

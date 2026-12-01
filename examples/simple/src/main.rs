@@ -135,7 +135,8 @@ impl Tally {
 		// warm after 14 closes, and the day is three orders of magnitude longer.
 		assert!(rsi_snaps > 1_000, "RSI warmed on only {rsi_snaps} bars");
 		assert!(lambda_fires >= 1, "lambda never fired");
-		assert!(cvd != 0.0 && cvd.is_finite(), "day-end CVD degenerate: {cvd}");
+		assert!(cvd != 0.0, "day-end CVD degenerate: {cvd}");
+		assert!(cvd.is_finite(), "day-end CVD degenerate: {cvd}");
 	}
 }
 

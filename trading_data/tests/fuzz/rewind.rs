@@ -32,6 +32,63 @@ const PERIOD: i64 = 900_000_000_000;
 const DEPTH: i32 = 6;
 const MID: i32 = 10_000;
 
+/// Both sides as raw levels plus the epoch — the whole of what "the same book" means here.
+type Read = Option<(u64, Vec<(i32, u32)>, Vec<(i32, u32)>)>;
+
+pub fn run(f: &mut Frng, verbose: bool) -> Result<(), String> {
+	let (seed, beats) = trace(f);
+	if beats.is_empty() {
+		return Ok(());
+	}
+	let (cursor, cursor_wakes) = drive(&seed, &beats, false);
+	let (seeked, seek_wakes) = drive(&seed, &beats, true);
+
+	if verbose {
+		eprintln!("{} ticks, {cursor_wakes} cursor wakes, {seek_wakes} seek wakes", beats.len());
+		for (i, (b, ((gb, tw), (sb, _)))) in beats.iter().zip(cursor.iter().zip(&seeked)).enumerate() {
+			eprintln!(
+				"  [{i:>3}] hot={} d={} ck={}\n        gated {gb:?}\n        twin  {tw:?}\n        seek  {sb:?}", b.hot, b.deltas.len(), b.checkpoint
+			);
+		}
+	}
+
+	let mut demanded = 0;
+	for (i, (b, ((gated, twin), (seek_gated, seek_twin)))) in beats.iter().zip(cursor.iter().zip(&seeked)).enumerate() {
+		// the twin is an output and nothing ever suppresses it, so it is the row-by-row reference on
+		// every tick and under either resume.
+		check!(
+			twin == seek_twin,
+			"tick {i}: the ungated twin depends on which resume the gated node took\n  cursor {twin:?}\n  seek   {seek_twin:?}"
+		);
+		check!(
+			gated == seek_gated,
+			"tick {i}: the two resumes land on different books — a resume is a cost decision and nothing more\n  cursor {gated:?}\n  seek   {seek_gated:?}"
+		);
+		if !b.hot {
+			check!(gated.is_none(), "tick {i}: a shut gate left a reading behind: {gated:?}");
+			continue;
+		}
+		demanded += 1;
+		// **the guarantee anchoring exists for.** Not on the next checkpoint, not eventually.
+		check!(
+			gated == twin,
+			"tick {i}: the book a consumer demanded is not the book it would have folded itself\n  gated {gated:?}\n  twin  {twin:?}"
+		);
+	}
+
+	check!(demanded > 0 || beats.len() < 4, "the trace never demanded the book, so nothing was replayed forward");
+	// How many wakes a run pays for is a property of the schedule, not of which resume answered them.
+	check!(
+		cursor_wakes == seek_wakes,
+		"the two resumes woke a different number of times ({cursor_wakes} vs {seek_wakes}), so they were not driven over the same tape"
+	);
+	// Whether a run woke *at all* is coverage rather than an invariant: a trace whose gate never
+	// shuts legitimately never sleeps, and failing that would be failing the generator for drawing a
+	// legal schedule. The evidence that the resume paths are reached is the deliberate-break check —
+	// perturb either arm of `Tape::resume` and this target minimizes to a ~30-byte repro.
+	Ok(())
+}
+
 /// The shipped `Book` node is ungated, so gating it is this wrapper over the same public fold — and
 /// both resolve against the *same* `Buffer<BookDeltas, 15m>`, which is what makes the twin a fair
 /// comparison rather than a second recording.
@@ -139,9 +196,6 @@ impl Rewound<Book> for Tape {
 		self.resume(n);
 	}
 }
-
-/// Both sides as raw levels plus the epoch — the whole of what "the same book" means here.
-type Read = Option<(u64, Vec<(i32, u32)>, Vec<(i32, u32)>)>;
 
 fn read(b: Option<&Book>) -> Read {
 	b.map(|b| (b.epoch(), b.bids().to_vec(), b.asks().to_vec()))
@@ -253,64 +307,4 @@ fn drive(seed: &BookShape, beats: &[Beat], seek: bool) -> (Vec<(Read, Read)>, us
 		out.push(seen);
 	}
 	(out, tape.wakes)
-}
-
-pub fn run(f: &mut Frng, verbose: bool) -> Result<(), String> {
-	let (seed, beats) = trace(f);
-	if beats.is_empty() {
-		return Ok(());
-	}
-	let (cursor, cursor_wakes) = drive(&seed, &beats, false);
-	let (seeked, seek_wakes) = drive(&seed, &beats, true);
-
-	if verbose {
-		eprintln!("{} ticks, {cursor_wakes} cursor wakes, {seek_wakes} seek wakes", beats.len());
-		for (i, (b, ((gb, tw), (sb, _)))) in beats.iter().zip(cursor.iter().zip(&seeked)).enumerate() {
-			eprintln!(
-				"  [{i:>3}] hot={} d={} ck={}\n        gated {:?}\n        twin  {:?}\n        seek  {:?}",
-				b.hot,
-				b.deltas.len(),
-				b.checkpoint,
-				gb,
-				tw,
-				sb
-			);
-		}
-	}
-
-	let mut demanded = 0;
-	for (i, (b, ((gated, twin), (seek_gated, seek_twin)))) in beats.iter().zip(cursor.iter().zip(&seeked)).enumerate() {
-		// the twin is an output and nothing ever suppresses it, so it is the row-by-row reference on
-		// every tick and under either resume.
-		check!(
-			twin == seek_twin,
-			"tick {i}: the ungated twin depends on which resume the gated node took\n  cursor {twin:?}\n  seek   {seek_twin:?}"
-		);
-		check!(
-			gated == seek_gated,
-			"tick {i}: the two resumes land on different books — a resume is a cost decision and nothing more\n  cursor {gated:?}\n  seek   {seek_gated:?}"
-		);
-		if !b.hot {
-			check!(gated.is_none(), "tick {i}: a shut gate left a reading behind: {gated:?}");
-			continue;
-		}
-		demanded += 1;
-		// **the guarantee anchoring exists for.** Not on the next checkpoint, not eventually.
-		check!(
-			gated == twin,
-			"tick {i}: the book a consumer demanded is not the book it would have folded itself\n  gated {gated:?}\n  twin  {twin:?}"
-		);
-	}
-
-	check!(demanded > 0 || beats.len() < 4, "the trace never demanded the book, so nothing was replayed forward");
-	// How many wakes a run pays for is a property of the schedule, not of which resume answered them.
-	check!(
-		cursor_wakes == seek_wakes,
-		"the two resumes woke a different number of times ({cursor_wakes} vs {seek_wakes}), so they were not driven over the same tape"
-	);
-	// Whether a run woke *at all* is coverage rather than an invariant: a trace whose gate never
-	// shuts legitimately never sleeps, and failing that would be failing the generator for drawing a
-	// legal schedule. The evidence that the resume paths are reached is the deliberate-break check —
-	// perturb either arm of `Tape::resume` and this target minimizes to a ~30-byte repro.
-	Ok(())
 }

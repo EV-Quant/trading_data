@@ -24,10 +24,11 @@ syn.workspace = true
 # depends on this crate, so a versioned dev-dep here would be a publish-order cycle. Cargo drops
 # version-less dev-deps from the packaged manifest.
 [dev-dependencies]
-insta.workspace = true
 trading_data_dag = { path = "../trading_data_dag" }
 trading_data_expr = { path = "../trading_data_expr" }
-ui_test = { workspace = true }
+
+insta.workspace = true
+ui_test.workspace = true
 
 [[test]]
 name = "compile_fail"

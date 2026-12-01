@@ -19,53 +19,6 @@ pub const VERSION: u32 = v_utils::fuzz::fnv(&[v_utils::fuzz::FRNG_SRC, include_s
 /// it rather than a guess — and `G::SHAPE.gates()` is what says the set is still these two.
 const DRIVEN_BY: [&str; 2] = ["Hot", "Warm"];
 
-/// Records `ran` per node. `Fire::ran` is "whether the sweep advanced the node at all", reported for
-/// skipped nodes too as long as the observer wants more than `Want::Nothing` — so which nodes
-/// advanced needs no new `pub` and no counter threaded through the fixture.
-#[derive(Default)]
-struct Ran(BTreeMap<&'static str, bool>);
-
-impl Observer for Ran {
-	fn want(&self, _: &'static str) -> Want {
-		Want::Vals
-	}
-
-	fn on(&mut self, node: &'static str, _: &'static [&'static str], _: &'static [bool], fire: Fire<'_>) {
-		self.0.insert(node, fire.ran);
-	}
-}
-
-fn step(f: &mut Frng, ts: i64, gates: Option<(bool, bool)>) -> Step {
-	let n = f.below(4) as usize;
-	let src = (0..n).map(|i| fixture::t(ts + i as i64 * 1_000_000_000, f.span(-50.0, 50.0))).collect();
-	// a gate whose root batch is empty reads its dep as absent and stays shut, which is one of the
-	// closed states and worth drawing rather than only ever the "negative value" one.
-	let ctl = |f: &mut Frng, forced: Option<bool>| match forced {
-		Some(true) => vec![fixture::t(ts, 1.0)],
-		Some(false) => vec![fixture::t(ts, -1.0)],
-		None => match f.below(3) {
-			0 => Vec::new(),
-			1 => vec![fixture::t(ts, -1.0)],
-			_ => vec![fixture::t(ts, 1.0)],
-		},
-	};
-	Step {
-		src,
-		ctl_a: ctl(f, gates.map(|g| g.0)),
-		ctl_b: ctl(f, gates.map(|g| g.1)),
-	}
-}
-
-fn trace(f: &mut Frng, gates: Option<(bool, bool)>) -> Vec<Step> {
-	let mut out = Vec::new();
-	let mut ts = 0i64;
-	while f.remaining() > 3 {
-		out.push(step(f, ts, gates));
-		ts += 1 + f.span(0.0, 90_000_000_000.0) as i64;
-	}
-	out
-}
-
 /// **3a — re-warm.** A run whose gates went dark and re-woke must land, on every tick its gate was
 /// open, exactly where a run with that gate pinned open landed. That is what "engine-held history
 /// re-warms" *means*: `Win` reads a `Buffering` and `Lvl` a `Sampling`, both of them retention the
@@ -212,6 +165,53 @@ pub fn run_shape_sweep(f: &mut Frng, verbose: bool) -> Result<(), String> {
 		}
 	}
 	Ok(())
+}
+
+/// Records `ran` per node. `Fire::ran` is "whether the sweep advanced the node at all", reported for
+/// skipped nodes too as long as the observer wants more than `Want::Nothing` — so which nodes
+/// advanced needs no new `pub` and no counter threaded through the fixture.
+#[derive(Default)]
+struct Ran(BTreeMap<&'static str, bool>);
+
+impl Observer for Ran {
+	fn want(&self, _: &'static str) -> Want {
+		Want::Vals
+	}
+
+	fn on(&mut self, node: &'static str, _: &'static [&'static str], _: &'static [bool], fire: Fire<'_>) {
+		self.0.insert(node, fire.ran);
+	}
+}
+
+fn step(f: &mut Frng, ts: i64, gates: Option<(bool, bool)>) -> Step {
+	let n = f.below(4) as usize;
+	let src = (0..n).map(|i| fixture::t(ts + i as i64 * 1_000_000_000, f.span(-50.0, 50.0))).collect();
+	// a gate whose root batch is empty reads its dep as absent and stays shut, which is one of the
+	// closed states and worth drawing rather than only ever the "negative value" one.
+	let ctl = |f: &mut Frng, forced: Option<bool>| match forced {
+		Some(true) => vec![fixture::t(ts, 1.0)],
+		Some(false) => vec![fixture::t(ts, -1.0)],
+		None => match f.below(3) {
+			0 => Vec::new(),
+			1 => vec![fixture::t(ts, -1.0)],
+			_ => vec![fixture::t(ts, 1.0)],
+		},
+	};
+	Step {
+		src,
+		ctl_a: ctl(f, gates.map(|g| g.0)),
+		ctl_b: ctl(f, gates.map(|g| g.1)),
+	}
+}
+
+fn trace(f: &mut Frng, gates: Option<(bool, bool)>) -> Vec<Step> {
+	let mut out = Vec::new();
+	let mut ts = 0i64;
+	while f.remaining() > 3 {
+		out.push(step(f, ts, gates));
+		ts += 1 + f.span(0.0, 90_000_000_000.0) as i64;
+	}
+	out
 }
 
 /// Liveness per node, in `Shape::nodes` order, read off the rendered picture — `None` for a root,

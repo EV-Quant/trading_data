@@ -14,7 +14,7 @@ include = ["src/lib.rs"]
 [dependencies]
 # `sqrt`/`exp` are std-only on `f64`; this crate stays `no_std`, so the two transcendentals come
 # from the reference libm rather than from dropping the bound.
-libm = { workspace = true }
+libm.workspace = true
 
 [dev-dependencies]
 iai-callgrind.workspace = true

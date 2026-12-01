@@ -4,6 +4,8 @@
 use trading_data_dag::{Cell, DepOuts, Node};
 use trading_data_macros::node;
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [u8];
@@ -24,5 +26,3 @@ impl Node for Plain {
 		s.len() as f64
 	}
 }
-
-fn main() {}

@@ -4,6 +4,8 @@ use trading_data_dag::{Cell, DepReads, Env, Scans, Slots, Vars, Witness, slice_n
 use trading_data_macros::{graph, node};
 use v_utils::Timeframe;
 
+fn main() {}
+
 struct Fast;
 impl Cell for Fast {
 	type Out<'t> = &'t [f64];
@@ -48,5 +50,3 @@ graph! { //~ ERROR: walks bare runs at different clocks
 	out GOut;
 	outputs { spread: Spread }
 }
-
-fn main() {}

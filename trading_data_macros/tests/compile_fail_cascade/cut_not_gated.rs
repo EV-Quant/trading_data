@@ -5,6 +5,8 @@
 use trading_data_dag::{Blind, Bump, Cell, DepOuts, Episode, Flat, Gate, Gating, Glance, Latch, slice_nudge, value_nudge};
 use trading_data_macros::{graph, node};
 
+fn main() {}
+
 #[derive(Clone, Copy, Debug)]
 struct Ev;
 impl Flat for Ev {
@@ -90,5 +92,3 @@ graph! {
 	out GOut;
 	outputs { sink: Sink }
 }
-
-fn main() {}

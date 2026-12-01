@@ -18,13 +18,6 @@ mod shape;
 mod state;
 mod ty;
 
-fn out(r: diag::Result<proc_macro2::TokenStream>) -> TokenStream {
-	match r {
-		Ok(ts) => ts.into(),
-		Err(d) => d.emit(),
-	}
-}
-
 /// Builds a frame from its outputs: the node set, its topological order, the `Emitter` wrapping, the
 /// latches and the `Buffer`s (each sized to the join of every read taken of it) are all derived from
 /// the annotated `type Deps` of the cells the outputs reach.
@@ -146,4 +139,11 @@ pub fn node_alias(input: TokenStream) -> TokenStream {
 #[proc_macro]
 pub fn __graph_resolve(input: TokenStream) -> TokenStream {
 	out(resolve::resolve(input.into()))
+}
+
+fn out(r: diag::Result<proc_macro2::TokenStream>) -> TokenStream {
+	match r {
+		Ok(ts) => ts.into(),
+		Err(d) => d.emit(),
+	}
 }

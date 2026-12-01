@@ -5,6 +5,15 @@
 
 use trading_data_dag::{Carried, Cell, DepReads, Env, Fire, Folding, Folds, Glance, Item, Observer, Slots, Unbounded, Vars, Want, Witness, graph, node, slice_nudge};
 
+/// The warm-up every leg shares: one buy, so the state the reading is differentiated against is not
+/// the zero a fresh fold would hand it.
+const WARM: [Fill; 1] = [Fill {
+	at: Ns::from_nanos(0),
+	price: 100.0,
+	qty: 3.0,
+	sell: false,
+}];
+
 /// The derive stamps through the field's own type, and this crate names no timestamp type.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Ns(i64);
@@ -114,15 +123,6 @@ impl Observer for Rec {
 		}
 	}
 }
-
-/// The warm-up every leg shares: one buy, so the state the reading is differentiated against is not
-/// the zero a fresh fold would hand it.
-const WARM: [Fill; 1] = [Fill {
-	at: Ns::from_nanos(0),
-	price: 100.0,
-	qty: 3.0,
-	sell: false,
-}];
 
 fn last_out(then: &[Fill]) -> f64 {
 	let mut g = G::default();

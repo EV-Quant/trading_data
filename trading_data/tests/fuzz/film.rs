@@ -60,18 +60,6 @@ const BUCKETS: [&str; 7] = [
 	"peak differs across groupings",
 ];
 
-/// One tick, drawn.
-struct Frame {
-	/// [`Census`]'s own `Display`, split. Row `i` is the `i`th node in step order, which
-	/// `trading_data_dag/model.typ` states *is* topological order.
-	rows: Vec<String>,
-	caption: String,
-}
-
-fn env_usize(key: &str, default: usize) -> usize {
-	std::env::var(key).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
-}
-
 pub fn film(out: &Path) {
 	// Its own default, a ninth of the fuzzer's: a keyframe is a tick, and every element the trace
 	// draws is another tick under the one-element-per-tick grouping. At `DEFAULT_SIZE` the four
@@ -178,6 +166,18 @@ pub fn film(out: &Path) {
 		svg.len() / 1024,
 		out.display()
 	);
+}
+
+/// One tick, drawn.
+struct Frame {
+	/// [`Census`]'s own `Display`, split. Row `i` is the `i`th node in step order, which
+	/// `trading_data_dag/model.typ` states *is* topological order.
+	rows: Vec<String>,
+	caption: String,
+}
+
+fn env_usize(key: &str, default: usize) -> usize {
+	std::env::var(key).ok().and_then(|s| s.parse().ok()).unwrap_or(default)
 }
 
 /// The bucket mask one seed's trace lands in — read off the generated trace rather than off the

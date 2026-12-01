@@ -9,6 +9,11 @@ use trading_data_dag::{Blind, Buffering, Bump, Cell, DepOuts, Elems, Episode, Fl
 use trading_data_expr::{Expr, Vars, constant};
 use trading_data_macros::{graph, node};
 
+const PULSE: &[Pulse] = &[Pulse];
+
+const IDLE: &[Pulse] = &[];
+const K2: usize = 2;
+
 #[derive(Clone, Copy, Debug)]
 struct Pulse;
 impl Flat for Pulse {
@@ -147,9 +152,6 @@ graph! {
 	out GOut;
 	outputs { deprec: Deprec, live: Live, ticks: Ticks }
 }
-
-const PULSE: &[Pulse] = &[Pulse];
-const IDLE: &[Pulse] = &[];
 
 #[test]
 fn arm_terminal_commutate_rearm() {
@@ -307,8 +309,6 @@ fn one_buffer_joins_both_reaches() {
 
 	assert!(BG::NODES.iter().any(|n| n.starts_with("Buffer<")), "the buffered series is a node of the frame: {:?}", BG::NODES);
 }
-
-const K2: usize = 2;
 
 /// A cell whose parameter each consumer below spells differently.
 #[derive(Clone, Default)]

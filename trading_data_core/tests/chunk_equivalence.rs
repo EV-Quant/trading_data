@@ -15,6 +15,8 @@ const PREC: PrecisionPriceQty = PrecisionPriceQty {
 };
 const DEPTH: i32 = 40;
 
+type Ladder = Vec<(i32, u32)>;
+
 fn anchor() -> BookShape {
 	BookShape {
 		ts: Aggregate {
@@ -49,8 +51,6 @@ fn run(seed: u64, n: usize) -> Vec<BookDelta> {
 		})
 		.collect()
 }
-
-type Ladder = Vec<(i32, u32)>;
 
 fn levels(b: &Book) -> (Ladder, Ladder) {
 	(b.bids().to_vec(), b.asks().to_vec())

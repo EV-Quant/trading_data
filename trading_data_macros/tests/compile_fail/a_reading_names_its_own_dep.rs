@@ -3,6 +3,8 @@
 use trading_data_dag::{Cell, Dep, DepReads, Env, Scans, Slots, Vars, Witness, slice_nudge};
 use trading_data_macros::node;
 
+fn main() {}
+
 struct Fast;
 impl Cell for Fast {
 	type Out<'t> = &'t [f64];
@@ -37,5 +39,3 @@ impl Scans for Ratio {
 		v.get::<0>() / v.get::<1>()
 	}
 }
-
-fn main() {}

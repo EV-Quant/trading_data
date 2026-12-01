@@ -5,6 +5,8 @@
 use trading_data_dag::{Blind, Cell, DepOuts};
 use trading_data_macros::{graph, node};
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [u8];
@@ -49,5 +51,3 @@ graph! { //~ ERROR: `Held` is `#[node(anchored)]` and reads `Mid`, which is no r
 	out GOut;
 	outputs { held: Held }
 }
-
-fn main() {}

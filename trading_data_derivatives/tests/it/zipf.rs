@@ -10,6 +10,9 @@ use trading_data_derivatives::__td_node_Zipf;
 use trading_data_derivatives::{Zipf, ZipfSpec};
 use v_utils::Timeframe;
 
+const HEAD: usize = 4;
+
+const WARMUP: usize = 6;
 /// One sample per period, as a root of bars would publish: a count-weighted average says something
 /// about time only over a clocked series.
 struct Xs;
@@ -47,9 +50,6 @@ impl ZipfSpec for Warm {
 		WARMUP
 	}
 }
-
-const HEAD: usize = 4;
-const WARMUP: usize = 6;
 
 graph! {
 	struct G;

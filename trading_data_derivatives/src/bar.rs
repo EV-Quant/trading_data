@@ -6,6 +6,10 @@ use trading_data_dag::{
 };
 use v_utils::Timeframe;
 
+/// Candles are the ground every overlay is read against, so they carry near-zero chroma: hue on the
+/// price pane belongs to what a node has to say about the price, not to the price itself.
+const CANDLE: Ink = Ink { c: 0.008, ..Ink::MAIN };
+
 #[derive(Clone, Copy, Debug, Item)]
 pub struct Ohlc {
 	#[stamp]
@@ -83,14 +87,6 @@ impl Timestamped for Bar {
 // a period nothing traded in is still a price and a volume, so none of these is ever absent.
 always_present!(Ohlc, Volume, Bar);
 
-/// The trade a period accumulates. The whole of what tells one accumulator from another is its two
-/// bodies; this is what they are bodies *of*, and it is the same reading for both.
-fn trade<W: Witness>(trades: Dep<0, TradeCols<'_>>, i: usize, env: &mut Env<'_, W>) -> Option<i64> {
-	let t = trades.at(i)?;
-	env.put(t);
-	Some(t.exec.as_nanos())
-}
-
 /// The prefix of a slower series that has *closed* by `deadline` — the cross-rate read a node
 /// clocked by a faster series makes against a [`trading_data_dag::Buffering`] dep. A [`Tail`] and
 /// not a slice: the cut hides however many elements stand past the deadline, and a pick inside it
@@ -108,6 +104,28 @@ pub fn closed_by<const D: usize>(bars: Tail<'_, D, Bar>, deadline: Ts<Venue>) ->
 pub struct Ohlcs<const TF: Timeframe>(Pending);
 impl<const TF: Timeframe> Ohlcs<TF> {
 	const TAG: Tag = Tag::new("Ohlc:", TF);
+}
+
+#[derive(Clone, Default)]
+pub struct Volumes<const TF: Timeframe>(Pending);
+impl<const TF: Timeframe> Volumes<TF> {
+	const TAG: Tag = Tag::new("Vol:", TF);
+}
+
+/// Stateless: both accumulators close a period on the same trade, so the join is this tick's two
+/// batches zipped.
+#[derive(Clone, Default)]
+pub struct Bars<const TF: Timeframe>;
+impl<const TF: Timeframe> Bars<TF> {
+	const TAG: Tag = Tag::new("Bar:", TF);
+}
+
+/// The trade a period accumulates. The whole of what tells one accumulator from another is its two
+/// bodies; this is what they are bodies *of*, and it is the same reading for both.
+fn trade<W: Witness>(trades: Dep<0, TradeCols<'_>>, i: usize, env: &mut Env<'_, W>) -> Option<i64> {
+	let t = trades.at(i)?;
+	env.put(t);
+	Some(t.exec.as_nanos())
 }
 impl<const TF: Timeframe> Cell for Ohlcs<TF> {
 	type Out<'t> = &'t [Ohlc];
@@ -157,12 +175,6 @@ impl<const TF: Timeframe> Closes for Ohlcs<TF> {
 	}
 }
 slice_nudge!([const TF: Timeframe] Ohlcs<TF>, Ohlc);
-
-#[derive(Clone, Default)]
-pub struct Volumes<const TF: Timeframe>(Pending);
-impl<const TF: Timeframe> Volumes<TF> {
-	const TAG: Tag = Tag::new("Vol:", TF);
-}
 impl<const TF: Timeframe> Cell for Volumes<TF> {
 	type Out<'t> = &'t [Volume];
 
@@ -201,18 +213,6 @@ impl<const TF: Timeframe> Closes for Volumes<TF> {
 	}
 }
 slice_nudge!([const TF: Timeframe] Volumes<TF>, Volume);
-
-/// Candles are the ground every overlay is read against, so they carry near-zero chroma: hue on the
-/// price pane belongs to what a node has to say about the price, not to the price itself.
-const CANDLE: Ink = Ink { c: 0.008, ..Ink::MAIN };
-
-/// Stateless: both accumulators close a period on the same trade, so the join is this tick's two
-/// batches zipped.
-#[derive(Clone, Default)]
-pub struct Bars<const TF: Timeframe>;
-impl<const TF: Timeframe> Bars<TF> {
-	const TAG: Tag = Tag::new("Bar:", TF);
-}
 impl<const TF: Timeframe> Cell for Bars<TF> {
 	type Out<'t> = &'t [Bar];
 

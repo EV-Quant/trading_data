@@ -10,16 +10,6 @@ use crate::{
 	row::{BookSnapshot, FileSig, Mc, Oi, Row, SCHEMA_VERSION, Trade, prec_from_schema, sealed::Sealed},
 };
 
-/// A stored file's `schema_version` must match ours exactly — no silent cross-version reads.
-fn assert_schema_version(schema: &Schema) {
-	let v = schema.metadata().get("schema_version").map(String::as_str);
-	assert_eq!(
-		v,
-		Some(SCHEMA_VERSION),
-		"catalog schema_version {v:?} != current {SCHEMA_VERSION:?}: nuke the cache and re-ingest"
-	);
-}
-
 /// How far back to look for a seeding checkpoint — [`Book`]'s own declared reach into its delta
 /// lane. Checkpoints are ours, written on a cadence well under this, so it bounds *reading* — not
 /// drift: a miss means a gap in our own recording, not a book that folded too long since the venue
@@ -41,6 +31,29 @@ pub struct LaneReader<T: Row> {
 	sig: Option<FileSig>,
 	start: Ts<T::Axis>,
 	end: Ts<T::Axis>,
+}
+
+pub fn read_trades(catalog: &Catalog, exchange: ExchangeName, symbol: Symbol, start: Ts<Venue>, end: Ts<Venue>) -> Result<LaneReader<Trade>, CatalogError> {
+	lane_reader(catalog, LaneKey::Trades { exchange, symbol }, start, end)
+}
+
+pub fn read_oi(catalog: &Catalog, exchange: ExchangeName, symbol: Symbol, start: Ts<Venue>, end: Ts<Venue>) -> Result<LaneReader<Oi>, CatalogError> {
+	lane_reader(catalog, LaneKey::Oi { exchange, symbol }, start, end)
+}
+
+/// Bounds are `Ts<Local>`: market cap has no venue event time, so this lane's axis is our clock.
+pub fn read_mc(catalog: &Catalog, asset: Asset, start: Ts<Local>, end: Ts<Local>) -> Result<LaneReader<Mc>, CatalogError> {
+	lane_reader(catalog, LaneKey::Mc { asset }, start, end)
+}
+
+/// A stored file's `schema_version` must match ours exactly — no silent cross-version reads.
+fn assert_schema_version(schema: &Schema) {
+	let v = schema.metadata().get("schema_version").map(String::as_str);
+	assert_eq!(
+		v,
+		Some(SCHEMA_VERSION),
+		"catalog schema_version {v:?} != current {SCHEMA_VERSION:?}: nuke the cache and re-ingest"
+	);
 }
 
 impl<T: Row> Iterator for LaneReader<T> {
@@ -87,19 +100,6 @@ fn lane_reader<T: Row>(catalog: &Catalog, key: LaneKey, start: Ts<T::Axis>, end:
 		start,
 		end,
 	})
-}
-
-pub fn read_trades(catalog: &Catalog, exchange: ExchangeName, symbol: Symbol, start: Ts<Venue>, end: Ts<Venue>) -> Result<LaneReader<Trade>, CatalogError> {
-	lane_reader(catalog, LaneKey::Trades { exchange, symbol }, start, end)
-}
-
-pub fn read_oi(catalog: &Catalog, exchange: ExchangeName, symbol: Symbol, start: Ts<Venue>, end: Ts<Venue>) -> Result<LaneReader<Oi>, CatalogError> {
-	lane_reader(catalog, LaneKey::Oi { exchange, symbol }, start, end)
-}
-
-/// Bounds are `Ts<Local>`: market cap has no venue event time, so this lane's axis is our clock.
-pub fn read_mc(catalog: &Catalog, asset: Asset, start: Ts<Local>, end: Ts<Local>) -> Result<LaneReader<Mc>, CatalogError> {
-	lane_reader(catalog, LaneKey::Mc { asset }, start, end)
 }
 
 /// One symbol only. Seeds the book from the freshest snapshot at or before `start` (within

@@ -296,30 +296,6 @@ impl Book {
 	}
 }
 
-/// What a [`BookChunk`] can do for the state a [`Book`] holds.
-enum Reach {
-	/// Fold this tick's rows on top, one by one.
-	Fresh,
-	/// Fold the whole period's net on top, and `prev` the one before it — which is what a sleep that
-	/// crossed a boundary needs, and all it needs.
-	Net { prev: bool },
-	/// Neither: rows we never folded are behind what the net covers, so we are stale.
-	///
-	/// A feed that can be sought never gets here — the rewind stands the book on the row before this
-	/// tick's first, which is [`Fresh`](Reach::Fresh) by construction. This is the branch of a feed
-	/// with no past: live, where the recovery is the next checkpoint and there is nothing else it
-	/// could be.
-	Gone,
-}
-
-/// Where `price` sits in a side held best-first: bids descending, asks ascending.
-fn seek(levels: &[(i32, u32)], side: Side, price: i32) -> Result<usize, usize> {
-	match side {
-		Side::Buy => levels.binary_search_by(|&(p, _)| price.cmp(&p)),
-		Side::Sell => levels.binary_search_by(|&(p, _)| p.cmp(&price)),
-	}
-}
-
 /// We persist our own recollection, not the venue's story. A gap or a resync is a fact about our
 /// connection; stored raw, every replay would re-derive the reconciliation from whatever venue
 /// snapshots happened to land. Reconciled once here, replay is exact and free.
@@ -334,7 +310,6 @@ pub struct ShadowBook {
 	/// The `cadence` period a checkpoint has already been written in, floored from the epoch.
 	checkpointed: Option<i64>,
 }
-
 impl ShadowBook {
 	pub fn new(prec: PrecisionPriceQty, cadence: Exact) -> Self {
 		Self {
@@ -420,6 +395,30 @@ impl ShadowBook {
 		self.epoch_start = Some(recv);
 		// a fresh epoch is a fresh book, and the period it opens in has no checkpoint of *this* book
 		self.checkpointed = None;
+	}
+}
+
+/// What a [`BookChunk`] can do for the state a [`Book`] holds.
+enum Reach {
+	/// Fold this tick's rows on top, one by one.
+	Fresh,
+	/// Fold the whole period's net on top, and `prev` the one before it — which is what a sleep that
+	/// crossed a boundary needs, and all it needs.
+	Net { prev: bool },
+	/// Neither: rows we never folded are behind what the net covers, so we are stale.
+	///
+	/// A feed that can be sought never gets here — the rewind stands the book on the row before this
+	/// tick's first, which is [`Fresh`](Reach::Fresh) by construction. This is the branch of a feed
+	/// with no past: live, where the recovery is the next checkpoint and there is nothing else it
+	/// could be.
+	Gone,
+}
+
+/// Where `price` sits in a side held best-first: bids descending, asks ascending.
+fn seek(levels: &[(i32, u32)], side: Side, price: i32) -> Result<usize, usize> {
+	match side {
+		Side::Buy => levels.binary_search_by(|&(p, _)| price.cmp(&p)),
+		Side::Sell => levels.binary_search_by(|&(p, _)| p.cmp(&price)),
 	}
 }
 

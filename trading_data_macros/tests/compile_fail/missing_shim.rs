@@ -3,6 +3,8 @@
 use trading_data_dag::{Blind, Cell, DepOuts, Node, Opaque, Wired};
 use trading_data_macros::graph;
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [u8];
@@ -35,5 +37,3 @@ graph! {
 	out GOut;
 	outputs { plain: Plain } //~ ERROR: cannot find macro `__td_node_Plain` in this scope
 }
-
-fn main() {}

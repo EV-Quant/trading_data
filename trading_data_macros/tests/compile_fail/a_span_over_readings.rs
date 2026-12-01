@@ -6,6 +6,10 @@ use trading_data_dag::{Buffering, Cell, DepOuts, Over, Reading, Runs, slice_nudg
 use trading_data_macros::{graph, node};
 use v_utils::Timeframe;
 
+fn main() {
+	G::default().tick(0, Batches { src: &[] });
+}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [Reading];
@@ -35,8 +39,4 @@ graph! {
 	roots { src: Src[Reading] };
 	out GOut;
 	outputs { last: Last }
-}
-
-fn main() {
-	G::default().tick(0, Batches { src: &[] });
 }

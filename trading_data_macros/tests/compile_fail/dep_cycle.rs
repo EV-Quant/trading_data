@@ -3,6 +3,8 @@
 use trading_data_dag::{Blind, Cell, DepOuts};
 use trading_data_macros::{graph, node};
 
+fn main() {}
+
 struct Src;
 impl Cell for Src {
 	type Out<'t> = &'t [u8];
@@ -47,5 +49,3 @@ graph! { //~ ERROR: dep cycle: A → B → A
 	out GOut;
 	outputs { a: A }
 }
-
-fn main() {}

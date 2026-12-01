@@ -5,6 +5,10 @@
 //! the tick some warmup finally produces a NaN (`r[outs.absence.typed]`).
 use trading_data_dag::{Expr, Vars, absent, constant, gt, lt};
 
+fn main() {
+	let _ = (compared(), compared_the_other_way());
+}
+
 fn compared() -> impl Expr {
 	lt(absent(), constant(1.0))
 }
@@ -12,8 +16,4 @@ fn compared() -> impl Expr {
 fn compared_the_other_way() -> impl Expr {
 	let v = Vars;
 	gt(v.get::<0>() + absent(), constant(1.0))
-}
-
-fn main() {
-	let _ = (compared(), compared_the_other_way());
 }
