@@ -24,7 +24,7 @@ use std::sync::{
 };
 
 use trading_data_core::{
-	Arrival, BatchTrades, Book, BookDelta, BookShape, BookUpdate, Exact, ExchangeName, Local, PrecisionPriceQty, ReadClock, ShadowBook, Symbol, TradeBuf, TradeCols, Ts, Venue,
+	Arrival, BatchTrades, Book, BookDelta, BookShape, BookUpdate, Exact, ExchangeName, Local, OptionTicker, Pair, PrecisionPriceQty, ReadClock, ShadowBook, Symbol, TradeBuf, TradeCols, Ts, Venue,
 };
 use trading_data_dag::Rewound;
 use v_utils::distributions::LatencyConfig;
@@ -33,7 +33,7 @@ use crate::{
 	catalog::{Catalog, LaneKey, Pending},
 	clock::Clock,
 	feather::{Feather, RotationPolicy},
-	read::{lane_prec, pick_anchor, read_book_deltas, read_book_snapshots, read_mc, read_oi, read_trades, snapshot_shape},
+	read::{lane_prec, pick_anchor, read_book_deltas, read_book_snapshots, read_mc, read_oi, read_option_tickers, read_trades, snapshot_shape},
 	row::{BookSnapshot, Mc, Oi, Row as _, Trade},
 };
 
@@ -52,6 +52,8 @@ pub enum LaneKind {
 	BookAnchors,
 	Oi,
 	Mc,
+	/// The symbol's whole option chain, keyed by its pair.
+	OptionTickers,
 }
 
 pub struct Lanes<'a> {
@@ -62,6 +64,7 @@ pub struct Lanes<'a> {
 	pub anchor: Option<&'a BookShape>,
 	pub oi: &'a [Oi],
 	pub mc: &'a [Mc],
+	pub option_tickers: &'a [OptionTicker],
 }
 
 /// One emission, and the past it stands on. Two values rather than one because [`Feed::next`] ties
@@ -202,6 +205,7 @@ struct Weaver {
 	anchors: Lane<Vec<BookShape>>,
 	oi: Lane<Vec<Oi>>,
 	mc: Lane<Vec<Mc>>,
+	option_tickers: Lane<Vec<OptionTicker>>,
 	/// Not the epoch: a pre-start book checkpoint is keyed at [`Arrival::MIN`] on purpose (state
 	/// carried into the range sorts before everything), so an epoch-defaulted watermark would read
 	/// the very first emission as out-of-order.
@@ -215,8 +219,8 @@ impl Weaver {
 	}
 
 	/// Lane order is the tie-break, so this list is the one the weave is defined by.
-	fn heads(&self) -> [Option<Arrival>; 5] {
-		[self.trades.head(), self.deltas.head(), self.anchors.head(), self.oi.head(), self.mc.head()]
+	fn heads(&self) -> [Option<Arrival>; 6] {
+		[self.trades.head(), self.deltas.head(), self.anchors.head(), self.oi.head(), self.mc.head(), self.option_tickers.head()]
 	}
 
 	/// Read off [`Self::heads`] rather than restating the lanes: a lane with no head has nothing left
@@ -231,6 +235,7 @@ impl Weaver {
 		self.anchors.compact();
 		self.oi.compact();
 		self.mc.compact();
+		self.option_tickers.compact();
 	}
 
 	/// The pre-tick book cursors are read here and nowhere else: taking them after the winner advances
@@ -248,7 +253,7 @@ impl Weaver {
 		// way whether the feed was busy or idle before it.
 		let bound = bound.min(self.clock.cell_end(win_ts));
 
-		let (mut t, mut d, mut a, mut o, mut m) = ((0, 0), (0, 0), (0, 0), (0, 0), (0, 0));
+		let (mut t, mut d, mut a, mut o, mut m, mut k) = ((0, 0), (0, 0), (0, 0), (0, 0), (0, 0), (0, 0));
 		let ts_venue = match winner {
 			0 => {
 				t = self.trades.take_run(bound, &mut self.prev_emit);
@@ -266,9 +271,13 @@ impl Weaver {
 				o = self.oi.take_run(bound, &mut self.prev_emit);
 				self.oi.buf[o.1 - 1].ts_venue_exec
 			}
-			_ => {
+			4 => {
 				m = self.mc.take_run(bound, &mut self.prev_emit);
 				mc_axis(self.mc.buf[m.1 - 1].ts_local_exec)
+			}
+			_ => {
+				k = self.option_tickers.take_run(bound, &mut self.prev_emit);
+				self.option_tickers.buf[k.1 - 1].ts_venue_exec
 			}
 		};
 
@@ -281,6 +290,7 @@ impl Weaver {
 				anchor: self.anchors.buf[a.0..a.1].last(),
 				oi: &self.oi.buf[o.0..o.1],
 				mc: &self.mc.buf[m.0..m.1],
+				option_tickers: &self.option_tickers.buf[k.0..k.1],
 			},
 			past: Past {
 				deltas: &self.deltas.buf[..past_d],
@@ -378,6 +388,15 @@ impl Replay {
 						weaver.deltas.push(ts, d);
 					}
 				}
+				LaneKind::OptionTickers => {
+					// the rows carry their own precision; this is the assertion that the lane exists at all.
+					prec(&[LaneKey::OptionTickers { exchange, pair: symbol.pair }]);
+					let mut s = sampler(lane);
+					for t in read_option_tickers(catalog, exchange, symbol.pair, start, end).expect("open option ticker lane") {
+						let ts = effective(Some(t.ts_local_recv), t.ts_venue_exec, &mut s);
+						weaver.option_tickers.push(ts, t);
+					}
+				}
 				LaneKind::BookAnchors => {
 					let p = prec(&[LaneKey::BookSnapshots { exchange, symbol }, LaneKey::BookDeltas { exchange, symbol }]);
 					// The pre-start checkpoint is state carried into the range, not an event that
@@ -452,6 +471,7 @@ enum LiveEvt {
 	Book(BookUpdate),
 	Oi(Oi),
 	Mc(Mc),
+	OptionTicker(OptionTicker),
 }
 
 /// Cloneable push handle: just enqueues. Arrival time is stamped at ingest (single-threaded), so
@@ -480,6 +500,10 @@ impl Sink {
 		self.push(LiveEvt::Book(u));
 	}
 
+	pub fn option_ticker(&self, t: OptionTicker) {
+		self.push(LiveEvt::OptionTicker(t));
+	}
+
 	/// The receiver is gone only if [`Live`] was dropped while a sink is still held: the session is
 	/// over and every further event is being taken off the wire into nothing. A pump that keeps
 	/// running there costs bandwidth and silently records nothing, so it comes down with the feed.
@@ -497,6 +521,11 @@ struct Record {
 	deltas: Feather<BookDelta>,
 	oi: Feather<Oi>,
 	mc: Feather<Mc>,
+	/// Opened by the chain's first ticker, whose precision it takes: the venue's, which a caller would
+	/// only be restating.
+	option_tickers: Option<Feather<OptionTicker>>,
+	exchange: ExchangeName,
+	pair: Pair,
 	writer: Writer,
 }
 
@@ -600,6 +629,9 @@ impl Live {
 				deltas: Feather::<BookDelta>::new(exchange, symbol, prec, tee(BookDelta::POLICY)),
 				oi: Feather::<Oi>::new(exchange, symbol, tee(Oi::POLICY)),
 				mc: Feather::<Mc>::new(symbol.pair.base(), tee(Mc::POLICY)),
+				option_tickers: None,
+				exchange,
+				pair: symbol.pair,
 				writer: Writer::new(catalog),
 			}
 		});
@@ -677,6 +709,18 @@ impl Live {
 				}
 				self.weaver.mc.push(ts, m);
 			}
+			LiveEvt::OptionTicker(mut t) => {
+				t.ts_local_recv = Self::recv_of(ts);
+				if let Some(r) = &mut self.record {
+					let (exchange, pair) = (r.exchange, r.pair);
+					let f = r
+						.option_tickers
+						.get_or_insert_with(|| Feather::<OptionTicker>::new(exchange, pair, t.prec, RotationPolicy { zstd_level: 1, ..OptionTicker::POLICY }));
+					f.push(t);
+					r.writer.send(f.maybe_take());
+				}
+				self.weaver.option_tickers.push(ts, t);
+			}
 			LiveEvt::Book(u) => self.ingest_book(u, ts),
 		}
 	}
@@ -717,6 +761,9 @@ impl Live {
 			r.writer.send(r.deltas.take());
 			r.writer.send(r.oi.take());
 			r.writer.send(r.mc.take());
+			if let Some(f) = &mut r.option_tickers {
+				r.writer.send(f.take());
+			}
 			// A drained feed is a catalog someone is about to read.
 			r.writer.finish();
 		}

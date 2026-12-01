@@ -53,7 +53,7 @@ pub use trading_data_derivatives::{
 pub use trading_data_expr::{Ex, Expr, Slots, Vars, abs, absent, constant, exp, gt, lt, max, min, or, powi_of, present, select, sqrt, square, sum};
 pub use trading_data_persistence::{
 	__td_node_Book, Aggregate, Arrival, BatchTrades, Book, BookAnchors, BookChunk, BookDelta, BookDeltas, BookShape, BookUpdate, Catalog, CatalogError, Clock, Direction, Exact, Feather,
-	Feed, FrameKind, InnerTrade, LaneKind, LaneReader, Lanes, LatencyConfig, Live, LiveClock, Local, Mc, McRoot, Oi, OiRoot, Past, Precision, PrecisionPriceQty, ReadClock, Replay,
+	Feed, FrameKind, InnerTrade, LaneKind, LaneReader, Lanes, LatencyConfig, Live, LiveClock, Local, Mc, McRoot, Oi, OiRoot, OptionContract, OptionKind, OptionTicker, OptionTickers, Past, Precision, PrecisionPriceQty, ReadClock, Replay,
 	RotationPolicy, Row, ShadowBook, Side, Sink, Span, Step, Trade, TradeBuf, TradeCols, Trades, Ts, UnixNanos, Usd, Venue, read_mc, read_oi, read_trades,
 };
 /// The period a `Bars<TF>` is over: naming one is now part of wiring a graph, and a facade-only
@@ -77,6 +77,7 @@ pub fn required_lanes<G: Roots>() -> Vec<LaneKind> {
 			i if i == TypeId::of::<BookShape>() => LaneKind::BookAnchors,
 			i if i == TypeId::of::<Oi>() => LaneKind::Oi,
 			i if i == TypeId::of::<Mc>() => LaneKind::Mc,
+			i if i == TypeId::of::<OptionTicker>() => LaneKind::OptionTickers,
 			_ => panic!("required_lanes: root event {id:?} has no known source lane"),
 		};
 		if !out.contains(&lane) {

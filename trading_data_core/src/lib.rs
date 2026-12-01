@@ -23,6 +23,9 @@ pub use exchange::*;
 pub mod klines;
 pub use klines::*;
 
+pub mod option;
+pub use option::*;
+
 pub mod pair;
 pub use pair::*;
 

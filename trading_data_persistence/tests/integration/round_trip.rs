@@ -21,7 +21,9 @@ use std::sync::{
 };
 
 use tempfile::tempdir;
-use trading_data_core::{Aggregate, ExchangeName, InnerTrade, Instrument, Local, Precision, PrecisionPriceQty, Price, Qty, Side, Span, Symbol, Ts, Venue};
+use trading_data_core::{
+	Aggregate, ExchangeName, InnerTrade, Instrument, Local, OptionContract, OptionKind, OptionTicker, Precision, PrecisionPriceQty, Price, Qty, Side, Span, Symbol, Ts, Venue,
+};
 use trading_data_dag::{Batch as _, Horizon};
 use trading_data_persistence::{BatchTrades, Book, BookChunk, BookShape, BookUpdate, Catalog, Clock, Exact, Feed, FrameKind, LaneKind, LatencyConfig, Live, Oi, ReadClock, Replay};
 use v_utils::TF_15MIN;
@@ -237,6 +239,85 @@ fn a_concurrently_recorded_session_replays_the_same() {
 
 	assert_eq!(live_flat, replay_flat, "replay of a concurrently-recorded session lost or reordered events");
 	assert_eq!(live_flat.iter().filter(|(lane, _)| *lane == b't').count(), 40, "all 40 trades must weave");
+}
+
+/// An option chain is one lane per underlying, every contract on it, and each row carries its own
+/// precision — a premium's tick is not the perp's. What was recorded comes back contract for contract,
+/// an empty side still empty, woven against the trade lane it was interleaved with.
+#[test]
+fn an_option_chain_replays_contract_for_contract() {
+	const OPT: PrecisionPriceQty = PrecisionPriceQty {
+		price: Precision(4),
+		qty: Precision(1),
+	};
+	let contract = |strike, kind| OptionContract {
+		expiry: Ts::from_nanos(1_796_198_400_000_000_000),
+		strike,
+		kind,
+	};
+	let ticker = |c, bid, ask, underlying| OptionTicker {
+		prec: OPT,
+		ts_venue_exec: Ts::from_nanos(1_000),
+		ts_local_recv: Ts::from_nanos(0),
+		contract: c,
+		bid,
+		ask,
+		underlying,
+	};
+	let sent = [
+		ticker(contract(58_500, OptionKind::Put), Some((10, 52)), Some((13, 31)), 60_326.75),
+		ticker(contract(63_000, OptionKind::Call), None, Some((5, 1)), 60_327.0),
+		ticker(contract(58_500, OptionKind::Put), Some((11, 40)), None, 60_330.5),
+	];
+	let perp = Symbol::new("BTC-USD".try_into().expect("static pair"), Instrument::PerpInverse);
+
+	let dir = tempdir().expect("temp dir");
+	let catalog = Catalog::new(dir.path());
+	let clock = Arc::new(EventClock(AtomicI64::new(1_000_000_000)));
+	let chain = |feed: &mut dyn Feed| {
+		let mut out = Vec::new();
+		while let Some(l) = feed.next() {
+			out.extend(l.trades.monotonic_seq.iter().map(|&s| Err(s)));
+			out.extend(l.option_tickers.iter().map(|&t| Ok(t)));
+		}
+		out
+	};
+
+	let live = {
+		let mut live = Live::new(catalog.clone(), ExchangeName::Deribit, perp, PREC, true, clock);
+		let sink = live.sink();
+		sink.option_ticker(sent[0]);
+		sink.trades(trades(&[1]));
+		sink.option_ticker(sent[1]);
+		sink.option_ticker(sent[2]);
+		drop(sink);
+		chain(&mut live)
+	};
+	let latency = LatencyConfig {
+		p68: std::time::Duration::from_millis(10),
+		p95: std::time::Duration::from_millis(30),
+		p997: std::time::Duration::from_millis(90),
+		seed: 3,
+	};
+	let mut replay = Replay::new(
+		&catalog,
+		ExchangeName::Deribit,
+		perp,
+		Ts::from_nanos(0),
+		Ts::from_nanos(i64::MAX),
+		&[LaneKind::Trades, LaneKind::OptionTickers],
+		latency,
+		CLOCK,
+	);
+	let replayed = chain(&mut replay);
+
+	assert_eq!(live, replayed, "the chain came back different from what was recorded");
+	let tickers: Vec<OptionTicker> = replayed.iter().filter_map(|e| e.ok()).collect();
+	assert_eq!(tickers.len(), sent.len());
+	for (got, sent) in tickers.iter().zip(&sent) {
+		assert_eq!((got.contract, got.bid, got.ask, got.underlying, got.prec), (sent.contract, sent.bid, sent.ask, sent.underlying, sent.prec));
+	}
+	assert!(tickers.windows(2).all(|w| w[0].ts_local_recv < w[1].ts_local_recv), "each ticker carries its own ingest stamp");
 }
 
 /// Flatten collected steps to one entry per event, in emission order. `monotonic_seq` is globally

@@ -8,6 +8,7 @@ use crate::Pair;
 pub enum ExchangeName {
 	Binance,
 	Bybit,
+	Deribit,
 	Kucoin,
 	Mexc,
 	BitFlyer,
