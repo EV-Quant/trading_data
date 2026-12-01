@@ -91,6 +91,7 @@ struct Cli {
 
 #[tokio::main]
 async fn main() {
+	rustls::crypto::ring::default_provider().install_default().expect("nothing installed one before main");
 	// `stderr_errors(false)`: the progress bar owns the terminal for the whole run, and a violation
 	// smeared across it would read worse than the JSON line. The final summary is what points here.
 	init_subscriber(LogDestination::file(concat!(env!("CARGO_MANIFEST_DIR"), "/../../tmp/spl.log")).stderr_errors(false));
