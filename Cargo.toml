@@ -103,6 +103,8 @@ parquet = "59"
 proc-macro-crate = "3"
 proc-macro2 = "1"
 quote = "1"
+# exchange_interactions links a provider-less rustls; an app that opens a socket installs one.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 serde = { version = "^1", features = ["derive"] }
 serde_json = "^1"
 snapshot_fonts = { version = "^1.4" }

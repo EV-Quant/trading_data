@@ -25,6 +25,7 @@ color-eyre.workspace = true
 exchange_interactions.workspace = true
 exec_viz.workspace = true
 miette.workspace = true
+rustls.workspace = true
 tokio.workspace = true
 trading_data.workspace = true
 v_utils.workspace = true

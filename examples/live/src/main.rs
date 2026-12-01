@@ -28,6 +28,7 @@ const SCROLLBACK: usize = 100_000;
 #[tokio::main]
 async fn main() {
 	v_utils::clientside!();
+	rustls::crypto::ring::default_provider().install_default().expect("nothing installed one before main");
 
 	// Nothing replays this run, so nothing is teed to disk: an indefinite session with `record: true`
 	// grows the catalog without bound.
